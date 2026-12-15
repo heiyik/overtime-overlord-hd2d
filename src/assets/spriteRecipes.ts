@@ -56,26 +56,27 @@ function makeGrassBrushIcon(): SpriteFrames {
 
 function makeFloorStone(): SpriteFrames {
   const { canvas, ctx } = createPixelCanvas(32, 32);
-  // Warm sunny sandy-stone tiles (#D4B483 / #C19A6B)
-  px(ctx, 0, 0, '#D4B483', 32, 32);
-  // Crisp warm wood-tan mortar seams
-  px(ctx, 0, 0, '#9E7B4F', 32, 1);
-  px(ctx, 0, 16, '#9E7B4F', 32, 1);
-  px(ctx, 15, 0, '#9E7B4F', 1, 16);
-  px(ctx, 31, 16, '#9E7B4F', 1, 16);
-  px(ctx, 7, 16, '#9E7B4F', 1, 16);
-  // Brighter sunlit tile bevels & cozy variation
-  px(ctx, 1, 1, '#E6CCA0', 13, 2);
-  px(ctx, 17, 1, '#E6CCA0', 13, 2);
-  px(ctx, 8, 17, '#E6CCA0', 14, 2);
-  px(ctx, 17, 18, '#C19A6B', 11, 12);
-  px(ctx, 21, 9, '#B58D5E', 4, 1);
-  px(ctx, 4, 24, '#B58D5E', 5, 1);
-  // Cute corner clover moss
-  px(ctx, 1, 1, '#77C66E', 3, 2);
-  px(ctx, 2, 3, '#5FA857', 2, 1);
-  px(ctx, 27, 28, '#77C66E', 3, 3);
-  px(ctx, 26, 29, '#9CE38D', 1, 1);
+  // Warm bright beige sandstone tiles (#E6D5B8 / #D8C3A5) for clear walkable area
+  px(ctx, 0, 0, '#E6D5B8', 32, 32);
+  // Subtle warm mortar seams
+  px(ctx, 0, 0, '#BFA886', 32, 1);
+  px(ctx, 0, 16, '#BFA886', 32, 1);
+  px(ctx, 15, 0, '#BFA886', 1, 16);
+  px(ctx, 31, 16, '#BFA886', 1, 16);
+  px(ctx, 7, 16, '#BFA886', 1, 16);
+  // Soft highlight bevels & subtle warm variation
+  px(ctx, 1, 1, '#EFE2CA', 13, 2);
+  px(ctx, 17, 1, '#EFE2CA', 13, 2);
+  px(ctx, 8, 17, '#EFE2CA', 14, 2);
+  px(ctx, 17, 18, '#D8C3A5', 12, 12);
+  px(ctx, 2, 19, '#DECAA9', 5, 11);
+  px(ctx, 21, 9, '#CBB390', 4, 1);
+  px(ctx, 4, 24, '#CBB390', 5, 1);
+  // Tiny subtle clover accent
+  px(ctx, 1, 1, '#84C676', 3, 2);
+  px(ctx, 2, 3, '#6AB05C', 2, 1);
+  px(ctx, 27, 28, '#84C676', 3, 2);
+  px(ctx, 26, 29, '#A4E296', 1, 1);
   return { idle0: canvas };
 }
 
@@ -113,12 +114,12 @@ function makeFloorSwamp(): SpriteFrames {
 
 function makeFloorEntrance(): SpriteFrames {
   const { canvas, ctx } = createPixelCanvas(32, 32);
-  px(ctx, 0, 0, '#C19A6B', 32, 32);
-  px(ctx, 2, 2, '#E5C99D', 28, 28);
+  px(ctx, 0, 0, '#D8C3A5', 32, 32);
+  px(ctx, 2, 2, '#E6D5B8', 28, 28);
   // Warm stone welcome steps motif
   for (let i = 0; i < 4; i++) {
-    px(ctx, 4, 4 + i * 6, '#F3DFBE', 24, 4);
-    px(ctx, 4, 8 + i * 6, '#9E7B4F', 24, 2);
+    px(ctx, 4, 4 + i * 6, '#F4E9D4', 24, 4);
+    px(ctx, 4, 8 + i * 6, '#BFA886', 24, 2);
   }
   // Directional chevron pointing south
   px(ctx, 11, 11, '#38BDF8', 10, 2);
@@ -129,23 +130,48 @@ function makeFloorEntrance(): SpriteFrames {
 
 function makeWallBrick(): SpriteFrames {
   const { canvas, ctx } = createPixelCanvas(32, 32);
-  // Top grassy-sandstone cap (y 0..12) matching Kairosoft cutaway walls
-  px(ctx, 0, 0, '#96D17B', 32, 11);
-  px(ctx, 0, 0, '#B5E89B', 32, 3);
-  px(ctx, 5, 4, '#79B662', 5, 2);
-  px(ctx, 21, 5, '#FFF8D6', 2, 2);
-  px(ctx, 0, 11, '#7F5936', 32, 2);
-  // Front warm sandstone cutaway wall (y 13..32)
-  px(ctx, 0, 13, '#C19A6B', 32, 19);
-  for (let row = 0; row < 2; row++) {
-    const y = 14 + row * 9;
-    px(ctx, 0, y + 8, '#8E6740', 32, 1);
+  // Dark slate stone facade (#4A4E69 / #3A3D56) with bright 2px top highlight lip
+  px(ctx, 0, 0, '#3A3D56', 32, 32);
+  // Top 2px crisp highlight edge
+  px(ctx, 0, 0, '#8D99AE', 32, 2);
+  px(ctx, 0, 2, '#27293D', 32, 1);
+  // Courses of dark slate masonry blocks
+  for (let row = 0; row < 3; row++) {
+    const y = 3 + row * 9;
+    const h = row === 2 ? 10 : 8;
+    px(ctx, 0, y + h, '#27293D', 32, 1);
     const offset = row % 2 === 0 ? 0 : 8;
     for (let x = offset; x < 32; x += 16) {
-      px(ctx, x, y, '#8E6740', 1, 8);
-      px(ctx, x + 2, y + 1, '#DFBE92', 12, 2);
+      px(ctx, x, y, '#27293D', 1, h);
+      px(ctx, x + 1, y + 1, '#4A4E69', 14, h - 2);
+      px(ctx, x + 2, y + 1, '#5B607D', 12, 1);
     }
   }
+  // Bottom contact rim grounding wall onto beige floor
+  px(ctx, 0, 30, '#22223B', 32, 2);
+  return { idle0: canvas };
+}
+
+function makeWallTop(): SpriteFrames {
+  const { canvas, ctx } = createPixelCanvas(32, 32);
+  // Dark slate stone top face (#3A3D56) + inner masonry blocks (#4A4E69)
+  px(ctx, 0, 0, '#3A3D56', 32, 32);
+  px(ctx, 3, 3, '#4A4E69', 12, 12);
+  px(ctx, 17, 3, '#4A4E69', 12, 12);
+  px(ctx, 3, 17, '#4A4E69', 12, 12);
+  px(ctx, 17, 17, '#4A4E69', 12, 12);
+  px(ctx, 15, 2, '#27293D', 2, 28);
+  px(ctx, 2, 15, '#27293D', 28, 2);
+  // Crisp 2px bright highlight border (#8D99AE) on all 4 edges
+  px(ctx, 0, 0, '#8D99AE', 32, 2);
+  px(ctx, 0, 30, '#8D99AE', 32, 2);
+  px(ctx, 0, 0, '#8D99AE', 2, 32);
+  px(ctx, 30, 0, '#8D99AE', 2, 32);
+  // Corner bright pixels for sharp voxel rim
+  px(ctx, 0, 0, '#B8C4D8', 2, 2);
+  px(ctx, 30, 0, '#B8C4D8', 2, 2);
+  px(ctx, 0, 30, '#B8C4D8', 2, 2);
+  px(ctx, 30, 30, '#B8C4D8', 2, 2);
   return { idle0: canvas };
 }
 
@@ -688,6 +714,7 @@ export function buildAllSpriteCanvases(): Record<string, SpriteFrames> {
     tile_floor_swamp: makeFloorSwamp(),
     tile_floor_entrance: makeFloorEntrance(),
     tile_wall_brick: makeWallBrick(),
+    tile_wall_top: makeWallTop(),
     obj_demon_core: makeDemonCore(),
     obj_overlord: makeOverlord(),
     obj_torch_wall: makeTorch(),

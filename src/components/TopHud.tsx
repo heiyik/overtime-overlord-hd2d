@@ -30,6 +30,7 @@ export const TopHud: React.FC = () => {
   const coreHp = useGameStore((s) => s.coreHp);
   const maxCoreHp = useGameStore((s) => s.maxCoreHp);
   const speed = useGameStore((s) => s.speed);
+  const squadMorale = useGameStore((s) => s.squadMorale);
   const adventurers = useGameStore((s) => s.adventurers);
   const skillCooldowns = useGameStore((s) => s.skillCooldowns);
   const selection = useGameStore((s) => s.selection);
@@ -103,7 +104,7 @@ export const TopHud: React.FC = () => {
         {/* Kairosoft Compact Single-Line Top Bar (44px-48px) */}
         <div className="pointer-events-auto panel-brass rounded-xl w-full px-2 sm:px-3 py-1 flex items-center justify-between gap-1.5 sm:gap-2.5 min-h-[44px] max-h-[50px]">
           {/* Left Status Group */}
-          <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0">
+          <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0 overflow-x-auto">
             <span
               className={`whitespace-nowrap shrink-0 text-[11px] font-black px-1.5 sm:px-2 py-0.5 rounded-lg border-2 ${
                 phase === 'INVASION_PHASE'
@@ -148,14 +149,43 @@ export const TopHud: React.FC = () => {
               </span>
             </div>
 
-            {/* Invasion Wave Counter */}
+            {/* Invasion Wave Counter + Squad Morale Pill */}
             {phase === 'INVASION_PHASE' && totalWave > 0 && (
-              <div className="shrink-0 flex items-center gap-1 bg-[#FFE4E6] border border-[#FB7185] px-1.5 py-0.5 rounded-lg text-[11px] whitespace-nowrap">
-                <Flame className="w-3 h-3 text-[#EA580C] shrink-0" />
-                <span className="font-pixel font-black text-[#BE123C]">
-                  {remainingWave}/{totalWave}
-                </span>
-              </div>
+              <>
+                <div className="shrink-0 flex items-center gap-1 bg-[#FFE4E6] border border-[#FB7185] px-1.5 py-0.5 rounded-lg text-[11px] whitespace-nowrap">
+                  <Flame className="w-3 h-3 text-[#EA580C] shrink-0" />
+                  <span className="font-pixel font-black text-[#BE123C]">
+                    {remainingWave}/{totalWave}
+                  </span>
+                </div>
+
+                <div
+                  id="hud-morale-pill"
+                  className={`shrink-0 flex items-center gap-1 px-1.5 py-0.5 rounded-lg border text-[10px] sm:text-[11px] whitespace-nowrap ${
+                    squadMorale >= 75
+                      ? 'bg-[#DCFCE7] border-[#22C55E] text-[#15803D]'
+                      : squadMorale <= 30
+                        ? 'bg-[#FFE4E6] border-[#FB7185] text-[#BE123C]'
+                        : 'bg-[#FEF3C7] border-[#F59E0B] text-[#92400E]'
+                  }`}
+                  title={`${t.squad.morale}: ${squadMorale}/100`}
+                >
+                  <span className="font-black">{t.squad.morale}</span>
+                  <div className="hidden sm:block w-8 h-1.5 bg-white/70 rounded-full overflow-hidden border border-[#4A3222]/40">
+                    <div
+                      className={`h-full transition-all duration-200 ${
+                        squadMorale >= 75
+                          ? 'bg-[#16A34A]'
+                          : squadMorale <= 30
+                            ? 'bg-[#E11D48]'
+                            : 'bg-[#D97706]'
+                      }`}
+                      style={{ width: `${squadMorale}%` }}
+                    />
+                  </div>
+                  <span className="font-pixel font-black">{squadMorale}</span>
+                </div>
+              </>
             )}
           </div>
 

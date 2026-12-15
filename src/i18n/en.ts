@@ -89,6 +89,11 @@ export const en: Translations = {
     inspectMoving: 'Move mode: Tap destination floor tile',
     brushTipMobile: 'Tap/drag to paint · 2 fingers pan/zoom',
     browseTipMobile: 'Drag to pan · Tap placed unit to move/sell',
+    moveModeTip: 'Move Mode: Tap a highlighted unit to lift, then tap destination tile',
+    liftedTip: 'Holding {name}: Tap a valid tile to place (invalid snaps back)',
+    moveSnapBack: 'Invalid tile — unit returned to original spot',
+    rotatePlacedBtn: 'Rotate',
+    noOtherWallDir: 'Only one adjacent wall on this tile',
     activeRelics: 'Relics',
   },
   errors: {
@@ -467,5 +472,14 @@ export const en: Translations = {
     sfx_wave_start: 'Invasion Horn',
     sfx_core_hit: 'Demon Core Alert',
     sfx_victory: 'Wave Victory Fanfare',
+  },
+  squad: {
+    morale: 'Morale',
+    supportBubble: '✨ Heal',
+    alertBubble: '👀 Alert',
+    clearBubble: '🔧 Clear',
+    panicBubble: '😰 Panic!',
+    cheerBubble: '🔥 Morale↑',
+    guardBubble: '🛡️ Guard',
   },
 };

@@ -37,6 +37,7 @@ import {
   CORE_POS,
   createInitialGrid,
   ENTRANCE_POS,
+  findWallBackedDirection,
   isWalkable,
 } from '../engine/grid';
 import { findShortestPathBFS, keyOf } from '../engine/pathfinding';
@@ -63,6 +64,8 @@ function getInitialLocale(): Locale {
 export interface MoveSelection {
   kind: 'trap' | 'monster' | 'chest';
   uid: string;
+  origX: number;
+  origZ: number;
 }
 
 export interface GameStoreState {
@@ -86,11 +89,14 @@ export interface GameStoreState {
   rotation: Direction;
   cameraAngleIndex: Direction;
   inspectedUnit: InspectedUnit | null;
+  moveModeActive: boolean;
   moveSelection: MoveSelection | null;
   lastPlacedTile: { x: number; z: number; seq: number } | null;
+  lastMoveSnapBack: { x: number; z: number; seq: number } | null;
   // Invasion runtime
   speed: 0 | 1 | 2;
   waveElapsed: number;
+  squadMorale: number;
   adventurers: ActiveAdventurer[];
   projectiles: ActiveProjectile[];
   dangerMap: Map<string, number>;
@@ -139,8 +145,10 @@ export interface GameStoreState {
   setSelection: (sel: BuildSelection | null) => void;
   rotateSelection: () => void;
   rotateCamera: (delta?: 1 | -1) => void;
+  toggleMoveMode: () => void;
   clearInspectedUnit: () => void;
   startMoveInspected: () => void;
+  rotateInspected: () => void;
   sellInspected: () => void;
   setSpeed: (speed: 0 | 1 | 2) => void;
   togglePause: () => void;
@@ -297,10 +305,13 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   rotation: 0,
   cameraAngleIndex: 0,
   inspectedUnit: null,
+  moveModeActive: false,
   moveSelection: null,
   lastPlacedTile: null,
+  lastMoveSnapBack: null,
   speed: 1,
   waveElapsed: 0,
+  squadMorale: 60,
   adventurers: [],
   projectiles: [],
   dangerMap: new Map(),
@@ -411,10 +422,13 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       selection: null,
       rotation: 0,
       inspectedUnit: null,
+      moveModeActive: false,
       moveSelection: null,
       lastPlacedTile: null,
+      lastMoveSnapBack: null,
       speed: 1,
       waveElapsed: 0,
+      squadMorale: 60,
       adventurers: [],
       projectiles: [],
       dangerMap: new Map(),
@@ -461,8 +475,11 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       floatingTexts: [],
       selection: null,
       inspectedUnit: null,
+      moveModeActive: false,
       moveSelection: null,
       lastPlacedTile: null,
+      lastMoveSnapBack: null,
+      squadMorale: 60,
     });
   },
 
@@ -471,14 +488,16 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       activeTab: tab,
       inspectedUnit: null,
       moveSelection: null,
+      moveModeActive: false,
     }),
 
   setSelection: (sel) =>
-    set({
+    set((s) => ({
       selection: sel,
       inspectedUnit: null,
       moveSelection: null,
-    }),
+      moveModeActive: sel ? false : s.moveModeActive,
+    })),
 
   rotateSelection: () => {
     audioEngine.unlock();
@@ -508,15 +527,74 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     }));
   },
 
+  toggleMoveMode: () =>
+    set((s) => ({
+      moveModeActive: !s.moveModeActive,
+      selection: !s.moveModeActive ? null : s.selection,
+      inspectedUnit: null,
+      moveSelection: null,
+    })),
+
   clearInspectedUnit: () =>
-    set({ inspectedUnit: null, moveSelection: null }),
+    set({ inspectedUnit: null, moveSelection: null, moveModeActive: false }),
 
   startMoveInspected: () => {
-    const unit = get().inspectedUnit;
+    const state = get();
+    const unit = state.inspectedUnit;
     if (!unit) return;
+    let nextRot = state.rotation;
+    if (unit.kind === 'trap') {
+      const tr = state.traps.find((item) => item.uid === unit.uid);
+      if (tr) nextRot = tr.dir;
+    }
     set({
-      moveSelection: { kind: unit.kind, uid: unit.uid },
+      moveSelection: {
+        kind: unit.kind,
+        uid: unit.uid,
+        origX: unit.x,
+        origZ: unit.z,
+      },
+      moveModeActive: true,
+      selection: null,
+      rotation: nextRot,
     });
+  },
+
+  rotateInspected: () => {
+    const state = get();
+    if (state.phase !== 'BUILD_PHASE' || state.inspectedUnit?.kind !== 'trap') return;
+    const trap = state.traps.find((tr) => tr.uid === state.inspectedUnit?.uid);
+    if (!trap) return;
+    const def = TRAP_MAP[trap.defId];
+    if (!def?.directional) return;
+
+    const preferred = ((trap.dir + 1) % 4) as Direction;
+    let nextDir: Direction | null = preferred;
+    if (def.placement === 'wall') {
+      nextDir = findWallBackedDirection(state.grid, trap.x, trap.z, preferred);
+      if (nextDir === null || nextDir === trap.dir) {
+        const t = getTranslations(state.locale);
+        state.showToast(t.dock.noOtherWallDir);
+        return;
+      }
+    }
+
+    audioEngine.unlock();
+    audioEngine.play('sfx_rotate');
+    const save = { ...state.saveData, stats: { ...state.saveData.stats } };
+    save.stats.rotationsCount += 1;
+    const unlocked = evaluateNewUnlocks(save, {});
+    persistSaveData(save);
+
+    set((s) => ({
+      traps: s.traps.map((tr) =>
+        tr.uid === trap.uid ? { ...tr, dir: nextDir! } : tr,
+      ),
+      lastPlacedTile: { x: trap.x, z: trap.z, seq: popCounter++ },
+      saveData: save,
+      unlockToasts:
+        unlocked.length > 0 ? [...s.unlockToasts, ...unlocked] : s.unlockToasts,
+    }));
   },
 
   sellInspected: () => {
@@ -603,10 +681,14 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
 
     if (state.phase !== 'BUILD_PHASE') return;
 
-    // 1. Active unit move destination
+    // 1. Active unit move destination (with graceful snap-back on invalid tile)
     if (state.moveSelection) {
       const mv = state.moveSelection;
       if (mv.kind === 'monster') {
+        if (x === mv.origX && z === mv.origZ) {
+          set({ moveSelection: null });
+          return;
+        }
         const check = canPlaceMonster(
           state.grid,
           state.monsters.filter((m) => m.uid !== mv.uid),
@@ -615,8 +697,11 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           z,
         );
         if (!check.ok) {
-          state.showToast(t.errors.invalidEntityPos);
-          set({ moveSelection: null });
+          state.showToast(t.dock.moveSnapBack);
+          set({
+            moveSelection: null,
+            lastMoveSnapBack: { x: mv.origX, z: mv.origZ, seq: popCounter++ },
+          });
           return;
         }
         audioEngine.play('sfx_place_tile');
@@ -634,6 +719,10 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       }
 
       if (mv.kind === 'chest') {
+        if (x === mv.origX && z === mv.origZ) {
+          set({ moveSelection: null });
+          return;
+        }
         const check = canPlaceChest(
           state.grid,
           state.traps,
@@ -643,8 +732,11 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           z,
         );
         if (!check.ok) {
-          state.showToast(t.errors.invalidEntityPos);
-          set({ moveSelection: null });
+          state.showToast(t.dock.moveSnapBack);
+          set({
+            moveSelection: null,
+            lastMoveSnapBack: { x: mv.origX, z: mv.origZ, seq: popCounter++ },
+          });
           return;
         }
         audioEngine.play('sfx_place_tile');
@@ -674,10 +766,13 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       if (!check.ok) {
         state.showToast(
           check.reason === 'needWall'
-            ? t.errors.needWallAdjacent
-            : t.errors.invalidEntityPos,
+            ? `${t.errors.needWallAdjacent} — ${t.dock.moveSnapBack}`
+            : t.dock.moveSnapBack,
         );
-        set({ moveSelection: null });
+        set({
+          moveSelection: null,
+          lastMoveSnapBack: { x: mv.origX, z: mv.origZ, seq: popCounter++ },
+        });
         return;
       }
       audioEngine.play('sfx_place_tile');
@@ -689,6 +784,38 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         inspectedUnit: null,
         lastPlacedTile: { x, z, seq: popCounter++ },
       }));
+      return;
+    }
+
+    // 1b. Explicit Move Mode pick-up (tap highlighted placed unit)
+    if (state.moveModeActive && !sel) {
+      const mon = state.monsters.find((m) => m.x === x && m.z === z);
+      if (mon) {
+        audioEngine.play('sfx_rotate');
+        set({
+          moveSelection: { kind: 'monster', uid: mon.uid, origX: x, origZ: z },
+          inspectedUnit: null,
+        });
+        return;
+      }
+      const ch = state.chests.find((c) => c.x === x && c.z === z);
+      if (ch) {
+        audioEngine.play('sfx_rotate');
+        set({
+          moveSelection: { kind: 'chest', uid: ch.uid, origX: x, origZ: z },
+          inspectedUnit: null,
+        });
+        return;
+      }
+      const tr = state.traps.find((tr2) => tr2.x === x && tr2.z === z);
+      if (tr) {
+        audioEngine.play('sfx_rotate');
+        set({
+          moveSelection: { kind: 'trap', uid: tr.uid, origX: x, origZ: z },
+          rotation: tr.dir,
+          inspectedUnit: null,
+        });
+      }
       return;
     }
 
@@ -985,9 +1112,12 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       bfsPath: bfs.path,
       selection: null,
       inspectedUnit: null,
+      moveModeActive: false,
       moveSelection: null,
+      lastMoveSnapBack: null,
       speed: s.speed === 0 ? 1 : s.speed,
       waveElapsed: 0,
+      squadMorale: 60,
       adventurers: wave,
       monsters: freshMonsters,
       traps: freshTraps,
@@ -1046,6 +1176,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       darknessTimer: s.darknessTimer,
       overtimeTimer: s.overtimeTimer,
       enemyFrenzyTimer: s.enemyFrenzyTimer,
+      squadMorale: s.squadMorale,
       waveKills: s.waveKills,
       waveFled: s.waveFled,
       waveKillBounty: s.waveKillBounty,
@@ -1068,6 +1199,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         phase: 'GAME_OVER',
         coreHp: 0,
         gold: simState.gold,
+        squadMorale: simState.squadMorale,
         adventurers: simState.adventurers,
         monsters: simState.monsters,
         traps: simState.traps,
@@ -1230,6 +1362,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       waveElapsed: simState.waveElapsed,
       coreHp: simState.coreHp,
       gold: simState.gold,
+      squadMorale: simState.squadMorale,
       traps: simState.traps,
       monsters: simState.monsters,
       chests: simState.chests,

@@ -89,6 +89,11 @@ export const zhTW: Translations = {
     inspectMoving: '移動模式：點擊目標地板完成移動',
     brushTipMobile: '點擊／滑動直接鋪設 · 雙指平移縮放',
     browseTipMobile: '單指滑動看地圖 · 點已放單位移動或回收',
+    moveModeTip: '移動模式：點擊場上亮框單位抓起，再點擊目標地板放下',
+    liftedTip: '已抓起 {name}：點擊合法地板放下（點非法格自動歸位）',
+    moveSnapBack: '無法放置於此處，物件已歸回原位',
+    rotatePlacedBtn: '旋轉',
+    noOtherWallDir: '此格僅有一側靠牆，無法轉向其他方向',
     activeRelics: '已簽核遺物',
   },
   errors: {
@@ -467,5 +472,14 @@ export const zhTW: Translations = {
     sfx_wave_start: '開始入侵號角',
     sfx_core_hit: '魔王核心警報',
     sfx_victory: '波次勝利凱旋',
+  },
+  squad: {
+    morale: '士氣',
+    supportBubble: '✨ 支援',
+    alertBubble: '👀 警戒',
+    clearBubble: '🔧 開路',
+    panicBubble: '😰 慌張',
+    cheerBubble: '🔥 士氣↑',
+    guardBubble: '🛡️ 護衛',
   },
 };

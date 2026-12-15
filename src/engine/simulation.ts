@@ -2,6 +2,7 @@ import { audioEngine } from '../audio/audioEngine';
 import {
   ActiveAdventurer,
   ActiveProjectile,
+  AdventurerClassId,
   CellKind,
   FloatingText,
   PlacedChest,
@@ -38,6 +39,7 @@ export interface SimulationState {
   darknessTimer: number;
   overtimeTimer: number;
   enemyFrenzyTimer: number;
+  squadMorale: number;
   waveKills: number;
   waveFled: number;
   waveKillBounty: number;
@@ -47,6 +49,27 @@ export interface SimulationState {
   monsterBlockDelta: number;
   combosTriggeredRun: number;
   overlordPanicCooldown: number;
+}
+
+type SquadRole = 'vanguard' | 'skirmisher' | 'backline';
+
+function getUnitRole(classId: AdventurerClassId): SquadRole {
+  if (
+    classId === 'adv_tank' ||
+    classId === 'adv_warrior' ||
+    classId === 'hero_durin' ||
+    classId === 'hero_leon'
+  ) {
+    return 'vanguard';
+  }
+  if (classId === 'adv_rogue' || classId === 'adv_sapper') {
+    return 'skirmisher';
+  }
+  return 'backline';
+}
+
+function adjustMorale(state: SimulationState, delta: number): void {
+  state.squadMorale = Math.max(0, Math.min(100, Math.round(state.squadMorale + delta)));
 }
 
 function addBubble(
@@ -67,6 +90,17 @@ function addBubble(
     tone,
     ttl: 2.2,
   });
+}
+
+function tryStatusBubble(
+  state: SimulationState,
+  adv: ActiveAdventurer,
+  text: string,
+  tone: SpeechBubble['tone'] = 'normal',
+): void {
+  if (adv.bubbleCooldown > 0) return;
+  adv.bubbleCooldown = 3.2;
+  addBubble(state, adv.worldX, adv.worldZ, text, tone);
 }
 
 function addFloat(
@@ -223,13 +257,13 @@ function damageAdventurer(
 
   if (adv.hp <= 0) {
     onAdventurerDefeated(state, adv, t, opts?.killerIsLich);
-  } else if (
-    !adv.isFleeing &&
-    !adv.immuneToFear &&
-    adv.traits.includes('COWARD') &&
-    adv.hp <= adv.maxHp * 0.3
-  ) {
-    triggerFlee(state, adv, t);
+  } else if (!adv.isFleeing && !adv.immuneToFear) {
+    const lowMorale = state.squadMorale <= 30;
+    const isCoward = adv.traits.includes('COWARD');
+    const cowardThreshold = lowMorale ? 0.55 : 0.3;
+    if ((isCoward && adv.hp <= adv.maxHp * cowardThreshold) || (lowMorale && adv.hp <= adv.maxHp * 0.3)) {
+      triggerFlee(state, adv, t);
+    }
   }
 
   return finalDmg;
@@ -240,6 +274,7 @@ function triggerFlee(state: SimulationState, adv: ActiveAdventurer, t: Translati
   adv.isFleeing = true;
   adv.targetChestUid = null;
   adv.openingChestUid = null;
+  adjustMorale(state, -8);
   assignPath(state, adv, ENTRANCE_POS);
   const lines = t.traits.COWARD.bubbles;
   addBubble(
@@ -266,17 +301,21 @@ function onAdventurerDefeated(
   audioEngine.play('sfx_coin_gain');
   addFloat(state, adv.worldX, adv.worldZ, `+${totalBounty}G`, '#FFD166');
 
-  // Nearby Cowardly allies panic when 2 allies have fallen
-  if (state.waveKills >= 2) {
-    for (const other of state.adventurers) {
-      if (
-        other.hp > 0 &&
-        other.spawned &&
-        !other.isFleeing &&
-        !other.immuneToFear &&
-        other.traits.includes('COWARD') &&
-        Math.hypot(other.worldX - adv.worldX, other.worldZ - adv.worldZ) <= 5
-      ) {
+  // Squad morale drop on ally defeat
+  adjustMorale(state, adv.classId.startsWith('hero_') ? -18 : -14);
+
+  // Nearby allies react to defeat / low morale
+  for (const other of state.adventurers) {
+    if (!other.spawned || other.hp <= 0 || other.isFleeing) continue;
+    const dist = Math.hypot(other.worldX - adv.worldX, other.worldZ - adv.worldZ);
+    if (state.squadMorale <= 35 && dist <= 4.5) {
+      tryStatusBubble(state, other, t.squad.panicBubble, 'panic');
+    }
+    if (!other.immuneToFear) {
+      const shouldPanicFlee =
+        (state.waveKills >= 2 && other.traits.includes('COWARD') && dist <= 5) ||
+        (state.squadMorale <= 30 && other.hp <= other.maxHp * 0.35);
+      if (shouldPanicFlee) {
         triggerFlee(state, other, t);
       }
     }
@@ -360,7 +399,6 @@ function triggerTrapAt(
         color: '#FFD166',
         kind: 'arrow',
       });
-      // Hit enemies along the 3-tile line
       for (let dist = 0; dist <= 3; dist++) {
         const tx = trap.x + vec.x * dist;
         const tz = trap.z + vec.z * dist;
@@ -409,7 +447,6 @@ function triggerTrapAt(
         victim,
         victim.isFleeing ? ENTRANCE_POS : CORE_POS,
       );
-      // Pinball check on landing tile
       const landedTrap = state.traps.find(
         (other) =>
           other.uid !== trap.uid && other.x === destX && other.z === destZ,
@@ -504,6 +541,8 @@ function handleChestFinish(
     const heal = Math.round(adv.maxHp * 0.2);
     adv.hp = Math.min(adv.maxHp, adv.hp + heal);
     addFloat(state, adv.worldX, adv.worldZ, `+${heal} HP`, '#80ED99');
+    adjustMorale(state, 10);
+    tryStatusBubble(state, adv, t.squad.cheerBubble, 'greedy');
   } else if (chest.defId === 'CHEST_POISON_GAS') {
     audioEngine.play('sfx_chest_open');
     chest.poisonTimer = 5.0;
@@ -518,6 +557,8 @@ function handleChestFinish(
       }
     }
     addDanger(state, chest.x, chest.z, 45);
+    adjustMorale(state, -10);
+    tryStatusBubble(state, adv, t.squad.panicBubble, 'panic');
   } else if (chest.defId === 'CHEST_MIMIC') {
     const isSylvie = adv.classId === 'hero_sylvie';
     audioEngine.play('sfx_mimic_bite', { isSylvie });
@@ -526,11 +567,21 @@ function handleChestFinish(
       sourceType: 'physical',
       isAmbush: true,
     });
+    adjustMorale(state, isSylvie ? -18 : -10);
     if (adv.hp > 0) {
       if (isSylvie) {
         adv.sylvieTrappedTimer = 5.0;
         adv.rootTimer = 5.0;
         addBubble(state, adv.worldX, adv.worldZ, t.heroQuotes.sylvieTrapped, 'panic');
+        // Day-15 formation breach: heroes pause briefly in shock when Sylvie gets chomped
+        for (const ally of state.adventurers) {
+          if (ally.uid !== adv.uid && ally.spawned && ally.hp > 0) {
+            if (ally.classId === 'hero_leon' || ally.classId === 'hero_barnaby') {
+              ally.pauseTimer = Math.max(ally.pauseTimer, 1.0);
+            }
+            tryStatusBubble(state, ally, t.squad.panicBubble, 'panic');
+          }
+        }
       } else {
         adv.rootTimer = 3.0;
       }
@@ -560,6 +611,7 @@ function handleChestFinish(
   } else if (chest.defId === 'CHEST_CURSED_GOLD') {
     audioEngine.play('sfx_chest_open');
     state.enemyFrenzyTimer = 12.0;
+    adjustMorale(state, 10);
     addBubble(state, adv.worldX, adv.worldZ, t.combos.frenzied, 'boss');
   }
 
@@ -614,7 +666,6 @@ export function stepInvasionSimulation(
     if (trap.activeAnimTimer > 0) {
       trap.activeAnimTimer = Math.max(0, trap.activeAnimTimer - dt);
     }
-    // Wall traps actively scan in front when off cooldown
     if (
       !trap.disarmed &&
       trap.cooldownTimer <= 0 &&
@@ -661,7 +712,7 @@ export function stepInvasionSimulation(
     }
   }
 
-  // Update Monsters
+  // Update Monsters (prioritizing frontline vanguards guarding backliners)
   const monsterAtkSpeedBonus =
     (state.relics.includes('relic_overtime_coffee') ? 1.2 : 1.0) *
     (state.overtimeTimer > 0 ? 1.5 : 1.0);
@@ -681,7 +732,6 @@ export function stepInvasionSimulation(
     const aggro = isGoblin || isLich ? 4.2 : isGargoyle ? 1.9 : 3.0;
     const range = isGoblin ? 4.0 : isLich ? 3.6 : isSuccubus ? 2.8 : 1.35;
 
-    // Pick target (Goblin prioritizes chest openers)
     let target: ActiveAdventurer | null = null;
     let bestScore = Infinity;
 
@@ -689,7 +739,21 @@ export function stepInvasionSimulation(
       if (!adv.spawned || adv.hp <= 0) continue;
       const dist = Math.hypot(adv.worldX - mon.worldX, adv.worldZ - mon.worldZ);
       if (dist <= aggro) {
-        const priority = isGoblin && adv.openingChestUid ? dist - 5 : dist;
+        let priority = dist;
+        if (isGoblin && adv.openingChestUid) {
+          priority -= 5;
+        } else if (getUnitRole(adv.classId) === 'vanguard') {
+          // Check if vanguard is actively shielding nearby backline/skirmisher allies
+          const shieldsAlly = state.adventurers.some(
+            (ally) =>
+              ally.uid !== adv.uid &&
+              ally.spawned &&
+              ally.hp > 0 &&
+              getUnitRole(ally.classId) !== 'vanguard' &&
+              Math.hypot(ally.worldX - adv.worldX, ally.worldZ - adv.worldZ) <= 1.9,
+          );
+          if (shieldsAlly) priority -= 3.5;
+        }
         if (priority < bestScore) {
           bestScore = priority;
           target = adv;
@@ -706,7 +770,6 @@ export function stepInvasionSimulation(
       }
 
       if (dist > range && !isGargoyle) {
-        // Move smoothly toward target within home leash
         const homeDist = Math.hypot(target.worldX - mon.homeX, target.worldZ - mon.homeZ);
         if (homeDist <= 2.4) {
           const dx = target.worldX - mon.worldX;
@@ -763,7 +826,6 @@ export function stepInvasionSimulation(
             color: '#C77DFF',
             kind: 'lich_arc',
           });
-          // Chain lightning to 1 extra nearby enemy
           const secondary = state.adventurers.find(
             (a) =>
               a.uid !== target!.uid &&
@@ -786,7 +848,6 @@ export function stepInvasionSimulation(
         });
       }
     } else if (!mon.isConvertedMimic && Math.hypot(mon.worldX - mon.homeX, mon.worldZ - mon.homeZ) > 0.1) {
-      // Return to home tile
       const dx = mon.homeX - mon.worldX;
       const dz = mon.homeZ - mon.worldZ;
       const len = Math.max(0.001, Math.hypot(dx, dz));
@@ -795,8 +856,10 @@ export function stepInvasionSimulation(
     }
   }
 
-  // Update Adventurers
-  const enemyAtkMult = state.enemyFrenzyTimer > 0 ? 1.4 : 1.0;
+  // Update Adventurers (with morale scaling & class teamwork synergy)
+  const frenzyMult = state.enemyFrenzyTimer > 0 ? 1.4 : 1.0;
+  const moraleAtkMult = state.squadMorale >= 75 ? 1.15 : state.squadMorale <= 30 ? 0.85 : 1.0;
+  const moraleSpeedMult = state.squadMorale >= 75 ? 1.15 : state.squadMorale <= 30 ? 0.92 : 1.0;
 
   for (const adv of state.adventurers) {
     if (!adv.spawned || adv.hp <= 0 || adv.fled) continue;
@@ -807,11 +870,12 @@ export function stepInvasionSimulation(
     if (adv.confusedTimer > 0) adv.confusedTimer = Math.max(0, adv.confusedTimer - dt);
     if (adv.rootTimer > 0) adv.rootTimer = Math.max(0, adv.rootTimer - dt);
     if (adv.pauseTimer > 0) adv.pauseTimer = Math.max(0, adv.pauseTimer - dt);
+    if (adv.bubbleCooldown > 0) adv.bubbleCooldown = Math.max(0, adv.bubbleCooldown - dt);
     if (adv.sylvieTrappedTimer > 0) {
       adv.sylvieTrappedTimer = Math.max(0, adv.sylvieTrappedTimer - dt);
     }
     if (adv.attackTimer > 0) {
-      adv.attackTimer = Math.max(0, adv.attackTimer - dt * enemyAtkMult);
+      adv.attackTimer = Math.max(0, adv.attackTimer - dt * frenzyMult);
     }
 
     // Poison DoT
@@ -825,50 +889,70 @@ export function stepInvasionSimulation(
       }
     }
 
-    // Special Hero & Cleric periodic abilities
+    // Special Hero & Cleric periodic cooperation abilities
     adv.abilityTimer -= dt;
     if (adv.abilityTimer <= 0) {
       if (adv.classId === 'adv_cleric') {
-        adv.abilityTimer = 4.0;
+        adv.abilityTimer = 3.8;
         let lowest: ActiveAdventurer | null = null;
+        let lowestDist = Infinity;
         for (const ally of state.adventurers) {
-          if (
-            ally.spawned &&
-            ally.hp > 0 &&
-            ally.hp < ally.maxHp &&
-            Math.hypot(ally.worldX - adv.worldX, ally.worldZ - adv.worldZ) <= 4.5
-          ) {
-            if (!lowest || ally.hp / ally.maxHp < lowest.hp / lowest.maxHp) {
-              lowest = ally;
+          if (ally.spawned && ally.hp > 0 && ally.hp < ally.maxHp) {
+            const d = Math.hypot(ally.worldX - adv.worldX, ally.worldZ - adv.worldZ);
+            if (d <= 6.5) {
+              if (!lowest || ally.hp / ally.maxHp < lowest.hp / lowest.maxHp) {
+                lowest = ally;
+                lowestDist = d;
+              }
             }
           }
         }
-        if (lowest) {
-          lowest.hp = Math.min(lowest.maxHp, lowest.hp + 35);
+        if (lowest && lowestDist <= 4.8) {
+          const critical = lowest.hp < lowest.maxHp * 0.35;
+          lowest.hp = Math.min(lowest.maxHp, lowest.hp + 45);
           lowest.poisonTimer = 0;
-          addFloat(state, lowest.worldX, lowest.worldZ, '+35 HP', '#80ED99');
+          if (critical) lowest.shielded = true;
+          addFloat(state, lowest.worldX, lowest.worldZ, '+45 HP', '#80ED99');
+          tryStatusBubble(state, adv, t.squad.supportBubble, 'normal');
+        } else if (lowest && lowestDist > 4.8 && !adv.isFleeing && !adv.openingChestUid) {
+          // Move closer to support injured teammate
+          assignPath(state, adv, {
+            x: Math.round(lowest.worldX),
+            z: Math.round(lowest.worldZ),
+          });
+          tryStatusBubble(state, adv, t.squad.supportBubble, 'normal');
         }
       } else if (adv.classId === 'hero_barnaby') {
-        adv.abilityTimer = 10.0;
-        const heal = Math.round(adv.maxHp * 0.15);
+        adv.abilityTimer = 9.5;
+        const heal = Math.round(adv.maxHp * 0.16);
         adv.hp = Math.min(adv.maxHp, adv.hp + heal);
         adv.pauseTimer = 2.0; // Tipsy stumble pause!
         addBubble(state, adv.worldX, adv.worldZ, t.heroQuotes.barnabyDrink, 'normal');
+        let lowestAlly: ActiveAdventurer | null = null;
         for (const ally of state.adventurers) {
           if (ally.spawned && ally.hp > 0) {
-            ally.hp = Math.min(ally.maxHp, ally.hp + 70);
+            ally.hp = Math.min(ally.maxHp, ally.hp + 75);
+            if (
+              ally.uid !== adv.uid &&
+              (!lowestAlly || ally.hp / ally.maxHp < lowestAlly.hp / lowestAlly.maxHp)
+            ) {
+              lowestAlly = ally;
+            }
           }
+        }
+        if (lowestAlly) {
+          lowestAlly.shielded = true;
+          addFloat(state, lowestAlly.worldX, lowestAlly.worldZ, t.squad.guardBubble, '#90E0EF');
         }
       } else if (adv.classId === 'hero_leon') {
         adv.abilityTimer = 5.0;
-        // Morale aura minor heal
         for (const ally of state.adventurers) {
           if (ally.spawned && ally.hp > 0 && ally.hp < ally.maxHp) {
-            ally.hp = Math.min(ally.maxHp, ally.hp + 15);
+            ally.hp = Math.min(ally.maxHp, ally.hp + 20);
           }
         }
       } else {
-        adv.abilityTimer = 4.0;
+        adv.abilityTimer = 3.5;
       }
     }
 
@@ -952,7 +1036,9 @@ export function stepInvasionSimulation(
               '#90E0EF',
             );
           } else {
-            const dealt = Math.round(adv.atk * (adv.confusedTimer > 0 ? 0.7 : 1.0));
+            const dealt = Math.round(
+              adv.atk * moraleAtkMult * (adv.confusedTimer > 0 ? 0.7 : 1.0),
+            );
             targetMonster.hp = Math.max(0, targetMonster.hp - dealt);
             targetMonster.hitFlashTimer = 0.14;
             addFloat(
@@ -981,6 +1067,10 @@ export function stepInvasionSimulation(
 
             if (targetMonster.hp <= 0) {
               targetMonster.alive = false;
+              adjustMorale(state, 8);
+              if (state.squadMorale >= 75) {
+                tryStatusBubble(state, adv, t.squad.cheerBubble, 'boss');
+              }
               // Slime splits into 2 mini slimes!
               if (targetMonster.defId === 'MON_SLIME' && !targetMonster.isMiniSlime) {
                 for (const offset of [-0.28, 0.28]) {
@@ -1009,12 +1099,81 @@ export function stepInvasionSimulation(
             }
           }
         }
-        // Pause moving while melee locked, ranged units also pause to fire
         continue;
+      }
+
+      // Vanguard body-blocking guard: intercept monster threatening nearby backline ally
+      if (
+        (adv.classId === 'adv_tank' || adv.classId === 'adv_warrior' || adv.classId === 'hero_durin') &&
+        Math.hypot(adv.worldX - CORE_POS.x, adv.worldZ - CORE_POS.z) > 1.8
+      ) {
+        const threatenedAlly = state.adventurers.find(
+          (ally) =>
+            ally.uid !== adv.uid &&
+            ally.spawned &&
+            ally.hp > 0 &&
+            getUnitRole(ally.classId) === 'backline' &&
+            Math.hypot(ally.worldX - adv.worldX, ally.worldZ - adv.worldZ) <= 2.6,
+        );
+        if (threatenedAlly) {
+          const nearbyThreat = state.monsters.find(
+            (m) =>
+              m.alive &&
+              !m.disguised &&
+              Math.hypot(m.worldX - threatenedAlly.worldX, m.worldZ - threatenedAlly.worldZ) <= 2.0 &&
+              Math.hypot(m.worldX - adv.worldX, m.worldZ - adv.worldZ) <= 2.4,
+          );
+          if (nearbyThreat) {
+            tryStatusBubble(state, adv, t.squad.guardBubble, 'normal');
+            const dx = nearbyThreat.worldX - adv.worldX;
+            const dz = nearbyThreat.worldZ - adv.worldZ;
+            const dLen = Math.max(0.001, Math.hypot(dx, dz));
+            const step = adv.speed * moraleSpeedMult * dt;
+            const nx = adv.worldX + (dx / dLen) * Math.min(dLen, step);
+            const nz = adv.worldZ + (dz / dLen) * Math.min(dLen, step);
+            if (isWalkable(state.grid[Math.round(nz)]?.[Math.round(nx)] ?? 'VOID')) {
+              adv.worldX = nx;
+              adv.worldZ = nz;
+              continue;
+            }
+          }
+        }
       }
     }
 
-    // Evaluate Bait Chest Attraction
+    // Sapper active trap clearing: steer to nearby revealed trap to disarm
+    if (
+      adv.classId === 'adv_sapper' &&
+      adv.sapperDisarmedCount < 2 &&
+      !adv.isFleeing &&
+      !adv.openingChestUid &&
+      !adv.targetChestUid
+    ) {
+      const revealedTrap = state.traps.find(
+        (tr) =>
+          tr.revealed &&
+          !tr.disarmed &&
+          Math.hypot(tr.x - adv.worldX, tr.z - adv.worldZ) <= 3.2,
+      );
+      if (revealedTrap) {
+        if (Math.hypot(revealedTrap.x - adv.worldX, revealedTrap.z - adv.worldZ) <= 0.45) {
+          revealedTrap.disarmed = true;
+          adv.sapperDisarmedCount++;
+          adjustMorale(state, 4);
+          addFloat(state, revealedTrap.x, revealedTrap.z, t.combos.disarmed, '#90E0EF');
+          tryStatusBubble(state, adv, t.squad.clearBubble, 'normal');
+          assignPath(state, adv, CORE_POS);
+        } else {
+          const curGoal = adv.path[adv.path.length - 1];
+          if (!curGoal || curGoal.x !== revealedTrap.x || curGoal.z !== revealedTrap.z) {
+            assignPath(state, adv, { x: revealedTrap.x, z: revealedTrap.z });
+            tryStatusBubble(state, adv, t.squad.clearBubble, 'normal');
+          }
+        }
+      }
+    }
+
+    // Evaluate Bait Chest Attraction + squadmate reaction
     if (!adv.isFleeing && !adv.targetChestUid) {
       const relicBonus = state.relics.includes('relic_golden_lure') ? 0.25 : 0;
       const luredChest = evaluateBaitAttraction(
@@ -1038,6 +1197,29 @@ export function stepInvasionSimulation(
             lines[Math.floor(Math.random() * lines.length)],
             'greedy',
           );
+        }
+
+        // Squad reaction to diverted teammate
+        for (const ally of state.adventurers) {
+          if (
+            ally.uid === adv.uid ||
+            !ally.spawned ||
+            ally.hp <= 0 ||
+            ally.isFleeing ||
+            ally.targetChestUid ||
+            ally.classId === 'hero_durin'
+          ) {
+            continue;
+          }
+          if (Math.hypot(ally.worldX - adv.worldX, ally.worldZ - adv.worldZ) <= 3.5) {
+            if (ally.traits.includes('CAUTIOUS')) {
+              ally.pauseTimer = Math.max(ally.pauseTimer, 0.85);
+              tryStatusBubble(state, ally, t.squad.alertBubble, 'normal');
+            } else if (ally.traits.includes('GREEDY') && Math.random() < 0.5) {
+              ally.targetChestUid = luredChest.uid;
+              assignPath(state, ally, { x: luredChest.x, z: luredChest.z });
+            }
+          }
         }
       }
     }
@@ -1067,7 +1249,7 @@ export function stepInvasionSimulation(
       continue;
     }
 
-    // Check if reached Demon Core -> Attack Core!
+    // Check if reached Demon Core -> Attack Core! (1.35x strategic pressure)
     if (
       !adv.isFleeing &&
       Math.hypot(adv.worldX - CORE_POS.x, adv.worldZ - CORE_POS.z) <= 0.95
@@ -1078,7 +1260,7 @@ export function stepInvasionSimulation(
       }
       if (adv.attackTimer <= 0) {
         adv.attackTimer = adv.attackInterval;
-        const dmg = adv.atk;
+        const dmg = Math.max(1, Math.round(adv.atk * 1.35 * moraleAtkMult));
         state.coreHp = Math.max(0, state.coreHp - dmg);
         state.waveDamageTaken += dmg;
         audioEngine.play('sfx_core_hit');
@@ -1103,12 +1285,38 @@ export function stepInvasionSimulation(
         continue;
       }
 
+      // Backline safe spacing: hold/slow behind engaged vanguard instead of stacking on front tile
+      let spacingMult = 1.0;
+      if (getUnitRole(adv.classId) === 'backline' && !adv.isFleeing && !adv.targetChestUid) {
+        const vanguardOnNext = state.adventurers.some(
+          (vg) =>
+            vg.uid !== adv.uid &&
+            vg.spawned &&
+            vg.hp > 0 &&
+            getUnitRole(vg.classId) === 'vanguard' &&
+            Math.hypot(vg.worldX - wp.x, vg.worldZ - wp.z) < 0.78,
+        );
+        if (vanguardOnNext) {
+          const monsterNear = state.monsters.some(
+            (m) =>
+              m.alive &&
+              !m.disguised &&
+              Math.hypot(m.worldX - adv.worldX, m.worldZ - adv.worldZ) <= adv.range + 0.7,
+          );
+          if (monsterNear) {
+            continue;
+          }
+          spacingMult = 0.38;
+        }
+      }
+
       const currentCell =
         state.grid[Math.round(adv.worldZ)]?.[Math.round(adv.worldX)] ?? 'STONE';
       const swampSlow = currentCell === 'SWAMP' ? 0.7 : 1.0;
       const slowDebuff = adv.slowTimer > 0 ? 0.55 : 1.0;
       const darknessDebuff = state.darknessTimer > 0 ? 0.75 : 1.0;
-      const stepSpeed = adv.speed * swampSlow * slowDebuff * darknessDebuff;
+      const stepSpeed =
+        adv.speed * swampSlow * slowDebuff * darknessDebuff * moraleSpeedMult * spacingMult;
 
       const dx = wp.x - adv.worldX;
       const dz = wp.z - adv.worldZ;
@@ -1176,18 +1384,20 @@ function onEnterTile(
     }
   }
 
-  // Sapper disarms 1 revealed trap
+  // Sapper disarms up to 2 revealed traps
   const trap = state.traps.find((tr) => tr.x === tx && tr.z === tz);
   if (trap) {
     if (
       adv.classId === 'adv_sapper' &&
       trap.revealed &&
       !trap.disarmed &&
-      adv.sapperDisarmedCount < 1
+      adv.sapperDisarmedCount < 2
     ) {
       trap.disarmed = true;
       adv.sapperDisarmedCount++;
+      adjustMorale(state, 4);
       addFloat(state, tx, tz, t.combos.disarmed, '#90E0EF');
+      tryStatusBubble(state, adv, t.squad.clearBubble, 'normal');
       return;
     }
 

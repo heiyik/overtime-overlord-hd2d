@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { FLOOR_BRUSH_MAP } from '../src/data/rooms';
+import { ActiveAdventurer } from '../src/data/types';
 import { generateWaveForDay, getThreatBudget } from '../src/data/waves';
 import {
   applyFloorBrush,
@@ -20,6 +21,97 @@ import {
   encodeSaveToBase64,
   evaluateNewUnlocks,
 } from '../src/engine/saveSystem';
+import { SimulationState, stepInvasionSimulation } from '../src/engine/simulation';
+import { getTranslations } from '../src/i18n';
+
+function makeSimUnit(
+  uid: string,
+  classId: ActiveAdventurer['classId'],
+  x: number,
+  z: number,
+  overrides?: Partial<ActiveAdventurer>,
+): ActiveAdventurer {
+  return {
+    uid,
+    classId,
+    spriteId: classId,
+    traits: ['CAUTIOUS'],
+    worldX: x,
+    worldZ: z,
+    hp: 120,
+    maxHp: 120,
+    speed: 1.5,
+    atk: 20,
+    attackInterval: 1.0,
+    attackTimer: 0,
+    range: 1.2,
+    bounty: 20,
+    cautionFactor: 1.0,
+    baseGreed: 0.2,
+    slowTimer: 0,
+    flammableTimer: 0,
+    poisonTimer: 0,
+    poisonDps: 0,
+    confusedTimer: 0,
+    rootTimer: 0,
+    pauseTimer: 0,
+    sylvieTrappedTimer: 0,
+    hitFlashTimer: 0,
+    shielded: false,
+    trapResist: 0,
+    immuneToFear: false,
+    isFleeing: false,
+    fled: false,
+    targetChestUid: null,
+    openingChestUid: null,
+    ignoredChestUids: [],
+    path: [],
+    pathIndex: 0,
+    intersectionsPassed: 0,
+    lastTileKey: `${Math.round(x)},${Math.round(z)}`,
+    spawnDelay: 0,
+    spawned: true,
+    abilityTimer: 5,
+    bubbleCooldown: 0,
+    admiredStatueIds: [],
+    sapperDisarmedCount: 0,
+    ...overrides,
+  };
+}
+
+function makeBaseSimState(adventurers: ActiveAdventurer[]): SimulationState {
+  return {
+    day: 3,
+    waveElapsed: 1,
+    coreHp: 500,
+    maxCoreHp: 500,
+    gold: 150,
+    grid: createInitialGrid(),
+    traps: [],
+    monsters: [],
+    chests: [],
+    adventurers,
+    projectiles: [],
+    dangerMap: new Map(),
+    bubbles: [],
+    floatingTexts: [],
+    relics: [],
+    sealedTiles: new Map(),
+    darknessTimer: 0,
+    overtimeTimer: 0,
+    enemyFrenzyTimer: 0,
+    squadMorale: 60,
+    waveKills: 0,
+    waveFled: 0,
+    waveKillBounty: 0,
+    waveDamageTaken: 0,
+    springCombosDelta: 0,
+    lureEventsDelta: 0,
+    monsterBlockDelta: 0,
+    combosTriggeredRun: 0,
+    overlordPanicCooldown: 0,
+  };
+}
 
 describe('Grid & Free 1x1 Floor Painting', () => {
   it('initializes 16x16 grid with BFS path from Entrance to Core', () => {
@@ -74,13 +166,10 @@ describe('Dynamic A* & Bait Attraction', () => {
     grid = applyFloorBrush(grid, 'floor_stone', 9, 8);
     const danger = new Map<string, number>([[keyOf(8, 6), 40]]);
 
-    // Direct: (8,5)->(8,6)->(8,7)->(8,8) = base 30; Detour via x=9 = base 50
-    // CAUTIOUS (2.5): 30 + 40*2.5 = 130 > 50 -> detours around (8,6)
     const cautiousPath = findDynamicPathAStar(grid, { x: 8, z: 5 }, { x: 8, z: 8 }, danger, 2.5);
     const cautiousHits8_6 = cautiousPath.some((p) => p.x === 8 && p.z === 6);
     expect(cautiousHits8_6).toBe(false);
 
-    // RECKLESS (0.2): 30 + 40*0.2 = 38 < 50 -> charges straight through (8,6)
     const recklessPath = findDynamicPathAStar(grid, { x: 8, z: 5 }, { x: 8, z: 8 }, danger, 0.2);
     const recklessHits8_6 = recklessPath.some((p) => p.x === 8 && p.z === 6);
     expect(recklessHits8_6).toBe(true);
@@ -93,14 +182,19 @@ describe('Dynamic A* & Bait Attraction', () => {
   });
 });
 
-describe('Wave Generator & Save System', () => {
-  it('computes ThreatBudget(D) per Spec 02 and spawns Day 15 Hero Party', () => {
-    expect(getThreatBudget(1)).toBe(14);
-    expect(getThreatBudget(10)).toBe(100);
-    expect(getThreatBudget(15)).toBe(178);
+describe('Wave Generator & Difficulty Curve', () => {
+  it('uses accelerated ThreatBudget(D), guarantees Day 3 cleric, and orders frontliners first', () => {
+    expect(getThreatBudget(1)).toBe(21);
+    expect(getThreatBudget(10)).toBe(144);
+    expect(getThreatBudget(15)).toBe(257);
+
+    const day3 = generateWaveForDay(3, () => 0.1);
+    expect(day3.some((u) => u.classId === 'adv_cleric')).toBe(true);
+    expect(['adv_warrior', 'adv_tank']).toContain(day3[0].classId);
 
     const day15 = generateWaveForDay(15);
     expect(day15.length).toBe(4);
+    expect(day15[0].classId).toBe('hero_durin');
     expect(day15.map((u) => u.classId).sort()).toEqual([
       'hero_barnaby',
       'hero_durin',
@@ -126,5 +220,98 @@ describe('Wave Generator & Save System', () => {
     expect(decoded!.stats.rotationsCount).toBe(15);
     expect(decoded!.stats.floorsModified).toBe(12);
     expect(decoded!.unlockedIds).toContain('unlock_swamp');
+  });
+});
+
+describe('Simulation Teamwork & Morale', () => {
+  it('cleric heals lowest critical ally, grants shield, and emits support bubble', () => {
+    const t = getTranslations('zh-TW');
+    const warrior = makeSimUnit('w1', 'adv_warrior', 8, 6, {
+      hp: 25,
+      maxHp: 135,
+      pauseTimer: 1,
+    });
+    const cleric = makeSimUnit('c1', 'adv_cleric', 8, 5, {
+      abilityTimer: 0.05,
+      pauseTimer: 1,
+    });
+    const sim = makeBaseSimState([warrior, cleric]);
+
+    stepInvasionSimulation(sim, 0.1, t);
+
+    expect(warrior.hp).toBe(70);
+    expect(warrior.shielded).toBe(true);
+    expect(sim.bubbles.some((b) => b.text === t.squad.supportBubble)).toBe(true);
+  });
+
+  it('sapper disarms revealed trap and boosts squad morale', () => {
+    const t = getTranslations('zh-TW');
+    const sapper = makeSimUnit('s1', 'adv_sapper', 8, 4.92, {
+      path: [
+        { x: 8, z: 4 },
+        { x: 8, z: 5 },
+      ],
+      pathIndex: 1,
+    });
+    const sim = makeBaseSimState([sapper]);
+    sim.traps.push({
+      uid: 'tr1',
+      defId: 'TRAP_SPIKE',
+      x: 8,
+      z: 5,
+      dir: 0,
+      cooldownTimer: 0,
+      activeAnimTimer: 0,
+      revealed: true,
+      disarmed: false,
+    });
+
+    stepInvasionSimulation(sim, 0.1, t);
+
+    expect(sim.traps[0].disarmed).toBe(true);
+    expect(sapper.sapperDisarmedCount).toBe(1);
+    expect(sim.squadMorale).toBe(64);
+  });
+
+  it('applies 1.35x Core damage pressure and adjusts morale on combat outcomes', () => {
+    const t = getTranslations('zh-TW');
+    const warrior = makeSimUnit('w_core', 'adv_warrior', CORE_POS.x, CORE_POS.z, {
+      atk: 20,
+      attackTimer: 0,
+    });
+    const sim = makeBaseSimState([warrior]);
+    sim.monsters.push({
+      uid: 'm1',
+      defId: 'MON_SLIME',
+      x: 8,
+      z: 6,
+      homeX: 8,
+      homeZ: 6,
+      worldX: 8,
+      worldZ: 6,
+      hp: 10,
+      maxHp: 80,
+      atk: 5,
+      attackInterval: 1,
+      attackTimer: 1,
+      hitFlashTimer: 0,
+      shieldCharges: 0,
+      disguised: false,
+      alive: true,
+    });
+
+    // Warrior hits Core for round(20 * 1.35) = 27
+    stepInvasionSimulation(sim, 0.1, t);
+    expect(500 - sim.coreHp).toBe(27);
+
+    // Slayer at (8,6) defeats slime -> +8 morale
+    const slayer = makeSimUnit('w_slay', 'adv_warrior', 8, 6, {
+      atk: 30,
+      attackTimer: 0,
+    });
+    sim.adventurers.push(slayer);
+    stepInvasionSimulation(sim, 0.1, t);
+    expect(sim.monsters[0].alive).toBe(false);
+    expect(sim.squadMorale).toBe(68);
   });
 });

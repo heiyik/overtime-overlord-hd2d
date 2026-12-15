@@ -97,6 +97,11 @@ export interface Translations {
     inspectMoving: string;
     brushTipMobile: string;
     browseTipMobile: string;
+    moveModeTip: string;
+    liftedTip: string;
+    moveSnapBack: string;
+    rotatePlacedBtn: string;
+    noOtherWallDir: string;
     activeRelics: string;
   };
   errors: {
@@ -257,4 +262,13 @@ export interface Translations {
     eurekaTitle: string;
   };
   sfxNames: Record<string, string>;
+  squad: {
+    morale: string;
+    supportBubble: string;
+    alertBubble: string;
+    clearBubble: string;
+    panicBubble: string;
+    cheerBubble: string;
+    guardBubble: string;
+  };
 }

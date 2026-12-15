@@ -24,6 +24,7 @@ const SPRITE_SHOWCASE: Array<{ id: string; variant?: FrameVariant; label: string
   { id: 'tile_floor_carpet', label: 'tile_floor_carpet' },
   { id: 'tile_floor_swamp', label: 'tile_floor_swamp' },
   { id: 'tile_wall_brick', label: 'tile_wall_brick' },
+  { id: 'tile_wall_top', label: 'tile_wall_top' },
   { id: 'obj_demon_core', label: 'obj_demon_core' },
   { id: 'obj_overlord', label: 'obj_overlord' },
   { id: 'obj_torch_wall', label: 'obj_torch_wall' },

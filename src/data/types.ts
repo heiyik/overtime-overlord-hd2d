@@ -212,6 +212,7 @@ export interface ActiveAdventurer {
   spawned: boolean;
   // Hero / Class timers
   abilityTimer: number;
+  bubbleCooldown: number;
   admiredStatueIds: string[];
   sapperDisarmedCount: number;
   bossNameOverride?: 'royal_captain' | 'inquisitor';

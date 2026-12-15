@@ -35,6 +35,7 @@ export const BuildDock: React.FC = () => {
   const selection = useGameStore((s) => s.selection);
   const rotation = useGameStore((s) => s.rotation);
   const inspectedUnit = useGameStore((s) => s.inspectedUnit);
+  const moveModeActive = useGameStore((s) => s.moveModeActive);
   const moveSelection = useGameStore((s) => s.moveSelection);
   const traps = useGameStore((s) => s.traps);
   const monsters = useGameStore((s) => s.monsters);
@@ -43,8 +44,10 @@ export const BuildDock: React.FC = () => {
   const setActiveTab = useGameStore((s) => s.setActiveTab);
   const setSelection = useGameStore((s) => s.setSelection);
   const rotateSelection = useGameStore((s) => s.rotateSelection);
+  const toggleMoveMode = useGameStore((s) => s.toggleMoveMode);
   const clearInspectedUnit = useGameStore((s) => s.clearInspectedUnit);
   const startMoveInspected = useGameStore((s) => s.startMoveInspected);
+  const rotateInspected = useGameStore((s) => s.rotateInspected);
   const sellInspected = useGameStore((s) => s.sellInspected);
   const startInvasion = useGameStore((s) => s.startInvasion);
   const showToast = useGameStore((s) => s.showToast);
@@ -67,8 +70,14 @@ export const BuildDock: React.FC = () => {
     (c) => c.initiallyUnlocked || unlockedSet.has(c.unlockKey),
   );
 
-  // Resolve inspected unit info + 80% refund display (rounded to match gameStore.ts)
-  let inspectedInfo: { name: string; thumb: string; refund: number } | null = null;
+  // Resolve inspected unit info + 80% refund + rotate capability
+  let inspectedInfo: {
+    name: string;
+    thumb: string;
+    refund: number;
+    canRotate?: boolean;
+    dir?: Direction;
+  } | null = null;
   if (inspectedUnit) {
     if (inspectedUnit.kind === 'trap') {
       const tr = traps.find((x) => x.uid === inspectedUnit.uid);
@@ -78,6 +87,8 @@ export const BuildDock: React.FC = () => {
           name: t.traps[tr.defId]?.name ?? tr.defId,
           thumb: spriteAtlas.getThumbnailUrl(def.spriteId),
           refund: Math.round(def.cost * 0.8),
+          canRotate: def.directional,
+          dir: tr.dir,
         };
       }
     } else if (inspectedUnit.kind === 'monster') {
@@ -103,12 +114,37 @@ export const BuildDock: React.FC = () => {
     }
   }
 
-  // Contextual single-line tip bar (only when active brush or moveSelection is selected)
+  // Resolve lifted unit name & directional flag during moveSelection
+  let liftedUnitName = '';
+  let liftedDirectionalTrap = false;
+  if (moveSelection) {
+    if (moveSelection.kind === 'monster') {
+      const m = monsters.find((x) => x.uid === moveSelection.uid);
+      if (m) liftedUnitName = t.monsters[m.defId]?.name ?? m.defId;
+    } else if (moveSelection.kind === 'chest') {
+      const c = chests.find((x) => x.uid === moveSelection.uid);
+      if (c) liftedUnitName = t.chests[c.defId]?.name ?? c.defId;
+    } else {
+      const tr = traps.find((x) => x.uid === moveSelection.uid);
+      if (tr) {
+        liftedUnitName = t.traps[tr.defId]?.name ?? tr.defId;
+        liftedDirectionalTrap = Boolean(TRAP_MAP[tr.defId]?.directional);
+      }
+    }
+  }
+
+  // Contextual single-line tip bar (active brush, Move Mode, or lifted unit)
   const renderHintText = (): { title: string; detail: string } | null => {
     if (moveSelection) {
       return {
         title: t.dock.toolMoveShort,
-        detail: t.dock.inspectMoving,
+        detail: t.dock.liftedTip.replace('{name}', liftedUnitName || t.dock.toolMoveShort),
+      };
+    }
+    if (moveModeActive) {
+      return {
+        title: t.dock.toolMoveShort,
+        detail: t.dock.moveModeTip,
       };
     }
     if (!selection) return null;
@@ -134,9 +170,10 @@ export const BuildDock: React.FC = () => {
   };
 
   const hint = renderHintText();
-  const isBrowseMode = selection === null && !moveSelection;
+  const isBrowseMode = selection === null && !moveModeActive && !moveSelection;
   const showRotateObjBtn =
-    selection?.category === 'trap' && Boolean(TRAP_MAP[selection.id]?.directional);
+    (selection?.category === 'trap' && Boolean(TRAP_MAP[selection.id]?.directional)) ||
+    liftedDirectionalTrap;
   const isBossDay = day === 5 || day === 10 || day === 15;
   const startLabel = t.hud.startInvasionWithDay.replace('{day}', String(day));
 
@@ -241,7 +278,7 @@ export const BuildDock: React.FC = () => {
             key={key}
             id={`tab-${key}${compact ? '' : '-desktop'}`}
             onClick={() => setActiveTab(key)}
-            className={`whitespace-nowrap shrink-0 px-2 py-1 rounded-lg text-[11px] font-black transition border ${
+            className={`whitespace-nowrap shrink-0 px-2 py-1.5 rounded-lg text-[11px] font-black transition border ${
               activeTab === key
                 ? 'btn-brass'
                 : 'bg-[#F2E2BF] text-[#6B4E37] border-[#B68F62] hover:bg-[#FFFDF7]'
@@ -257,10 +294,10 @@ export const BuildDock: React.FC = () => {
           <button
             id={`btn-rotate-obj${compact ? '' : '-desktop'}`}
             onClick={rotateSelection}
-            className="btn-brass px-1.5 py-1 rounded-lg text-[11px] font-black whitespace-nowrap shrink-0 flex items-center gap-0.5"
+            className="btn-brass min-h-[32px] px-2.5 py-1 rounded-lg text-[11px] font-black whitespace-nowrap shrink-0 flex items-center gap-1"
             title={t.dock.rotateHint}
           >
-            <RotateCw className="w-3 h-3 shrink-0" />
+            <RotateCw className="w-3.5 h-3.5 shrink-0" />
             <span>
               {t.dock.rotateObjShort} {DIR_ARROWS[rotation]}
             </span>
@@ -268,12 +305,26 @@ export const BuildDock: React.FC = () => {
         )}
 
         <button
+          id={`btn-move-mode${compact ? '' : '-desktop'}`}
+          onClick={toggleMoveMode}
+          className={`min-h-[32px] px-2 py-1 rounded-lg text-[11px] font-black whitespace-nowrap shrink-0 flex items-center gap-0.5 border transition ${
+            moveModeActive
+              ? 'btn-brass ring-2 ring-[#F59E0B]'
+              : 'bg-[#FFFDF7] text-[#3A2518] border-[#6E4A30] hover:bg-[#FFE9A8]'
+          }`}
+          title={t.dock.moveHint}
+        >
+          <Move className="w-3 h-3 shrink-0" />
+          <span>{t.dock.toolMoveShort}</span>
+        </button>
+
+        <button
           id={`btn-browse-mode${compact ? '' : '-desktop'}`}
           onClick={() => {
             setSelection(null);
             clearInspectedUnit();
           }}
-          className={`px-1.5 py-1 rounded-lg text-[11px] font-black whitespace-nowrap shrink-0 flex items-center gap-0.5 border transition ${
+          className={`min-h-[32px] px-2 py-1 rounded-lg text-[11px] font-black whitespace-nowrap shrink-0 flex items-center gap-0.5 border transition ${
             isBrowseMode
               ? 'btn-emerald'
               : 'bg-[#FFFDF7] text-[#3A2518] border-[#6E4A30] hover:bg-[#FFE9A8]'
@@ -292,9 +343,9 @@ export const BuildDock: React.FC = () => {
     return (
       <div
         id="unit-inspector-bar"
-        className="panel-brass rounded-xl px-2.5 py-1.5 flex items-center justify-between gap-2 shadow-xl"
+        className="panel-brass rounded-xl px-2.5 py-1.5 flex items-center justify-between gap-1.5 shadow-xl overflow-x-auto"
       >
-        <div className="flex items-center gap-1.5 min-w-0">
+        <div className="flex items-center gap-1.5 min-w-0 shrink">
           <img
             src={inspectedInfo.thumb}
             alt={inspectedInfo.name}
@@ -306,27 +357,40 @@ export const BuildDock: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
+          {inspectedInfo.canRotate && inspectedInfo.dir !== undefined && (
+            <button
+              id="btn-inspect-rotate"
+              onClick={rotateInspected}
+              className="btn-brass min-h-[32px] px-2.5 py-1 rounded-lg text-[11px] font-black whitespace-nowrap flex items-center gap-1"
+              title={t.dock.rotateHint}
+            >
+              <RotateCw className="w-3.5 h-3.5 shrink-0" />
+              <span>
+                {t.dock.rotatePlacedBtn} {DIR_ARROWS[inspectedInfo.dir]}
+              </span>
+            </button>
+          )}
           <button
             id="btn-inspect-move"
             onClick={startMoveInspected}
-            className="btn-brass px-2 py-1 rounded-lg text-[11px] font-black whitespace-nowrap flex items-center gap-1"
+            className="btn-brass min-h-[32px] px-2 py-1 rounded-lg text-[11px] font-black whitespace-nowrap flex items-center gap-1"
           >
-            <Move className="w-3 h-3" />
+            <Move className="w-3 h-3 shrink-0" />
             <span>{t.dock.toolMoveShort}</span>
           </button>
           <button
             id="btn-inspect-sell"
             onClick={sellInspected}
-            className="btn-crimson px-2 py-1 rounded-lg text-[11px] font-black whitespace-nowrap flex items-center gap-1"
+            className="btn-crimson min-h-[32px] px-2 py-1 rounded-lg text-[11px] font-black whitespace-nowrap flex items-center gap-1"
           >
-            <Trash2 className="w-3 h-3" />
+            <Trash2 className="w-3 h-3 shrink-0" />
             <span>
               {t.dock.toolSellShort} +{inspectedInfo.refund}G
             </span>
           </button>
           <button
             onClick={clearInspectedUnit}
-            className="p-1 rounded-lg text-[#6B4E37] hover:bg-[#F2E2BF]"
+            className="p-1.5 rounded-lg text-[#6B4E37] hover:bg-[#F2E2BF]"
             aria-label={t.common.close}
           >
             <X className="w-3.5 h-3.5" />
@@ -343,7 +407,7 @@ export const BuildDock: React.FC = () => {
         {/* Placed Unit Single-Row Inspector Bar */}
         {inspectedInfo && <div className="pointer-events-auto">{renderInspectorBar()}</div>}
 
-        {/* Single-line Selected Hint Strip (only visible when brush/move active) */}
+        {/* Single-line Selected Hint Strip (visible for active brush, Move Mode, or lifted unit) */}
         {hint && (
           <div className="pointer-events-auto panel-iron rounded-lg px-2.5 py-1 flex items-center justify-between gap-2 text-[11px] shadow">
             <div className="flex items-center gap-1.5 min-w-0">
@@ -353,7 +417,10 @@ export const BuildDock: React.FC = () => {
               <span className="text-[#3A2518] font-medium truncate">{hint.detail}</span>
             </div>
             <button
-              onClick={() => setSelection(null)}
+              onClick={() => {
+                setSelection(null);
+                clearInspectedUnit();
+              }}
               className="text-[#7C5638] hover:text-[#3A2518] shrink-0 p-0.5"
               aria-label={t.common.close}
             >
@@ -437,7 +504,10 @@ export const BuildDock: React.FC = () => {
                 </div>
               </div>
               <button
-                onClick={() => setSelection(null)}
+                onClick={() => {
+                  setSelection(null);
+                  clearInspectedUnit();
+                }}
                 className="text-[#7C5638] hover:text-[#3A2518] shrink-0"
               >
                 <X className="w-3.5 h-3.5" />
