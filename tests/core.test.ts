@@ -70,18 +70,19 @@ describe('Grid & Room Stitching', () => {
 
 describe('Dynamic A* & Bait Attraction', () => {
   it('routes CAUTIOUS adventurers around high-danger tiles while RECKLESS ignores danger', () => {
-    const grid = createInitialGrid();
-    // Starter chamber is x:7..9, z:6..7 -> danger on (8,6) and (8,7)
-    const danger = new Map<string, number>([
-      [keyOf(8, 6), 120],
-      [keyOf(8, 7), 120],
-    ]);
+    const baseGrid = createInitialGrid();
+    // Attach vertical 1x4 corridor at x=9, z=5..8 creating an alternate loop around (8,6)
+    const grid = applyRoomToGrid(baseGrid, ROOM_MAP.room_kill_1x4, 9, 5, 1);
+    const danger = new Map<string, number>([[keyOf(8, 6), 40]]);
 
+    // Direct: (8,5)->(8,6)->(8,7)->(8,8) = base 30; Detour via x=9 = base 50
+    // CAUTIOUS (2.5): 30 + 40*2.5 = 130 > 50 -> detours around (8,6)
     const cautiousPath = findDynamicPathAStar(grid, { x: 8, z: 5 }, { x: 8, z: 8 }, danger, 2.5);
     const cautiousHits8_6 = cautiousPath.some((p) => p.x === 8 && p.z === 6);
     expect(cautiousHits8_6).toBe(false);
 
-    const recklessPath = findDynamicPathAStar(grid, { x: 8, z: 5 }, { x: 8, z: 8 }, danger, 0.05);
+    // RECKLESS (0.2): 30 + 40*0.2 = 38 < 50 -> charges straight through (8,6)
+    const recklessPath = findDynamicPathAStar(grid, { x: 8, z: 5 }, { x: 8, z: 8 }, danger, 0.2);
     const recklessHits8_6 = recklessPath.some((p) => p.x === 8 && p.z === 6);
     expect(recklessHits8_6).toBe(true);
   });
