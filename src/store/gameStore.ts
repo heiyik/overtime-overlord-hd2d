@@ -1075,7 +1075,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         goldAtWaveEnd: finalGold,
         noCoreDamage: summary.noCoreDamage,
         runKills: runKillsAfter,
-        runFled: runFledAfter,
+        runFlees: runFledAfter,
         hasChestsPlaced: simState.chests.length > 0,
         comboCount: simState.combosTriggeredRun,
       });
