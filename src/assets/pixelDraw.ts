@@ -60,7 +60,7 @@ export function drawCirclePx(
 
 export function applyOutline(
   canvas: HTMLCanvasElement,
-  outlineHex = '#1A1423',
+  outlineHex = '#3B261D',
 ): HTMLCanvasElement {
   const w = canvas.width;
   const h = canvas.height;
@@ -135,36 +135,39 @@ export function drawChibiBase(
     blush?: string;
   },
 ): void {
-  // Ground shadow handled by Three.js shadow map; keep bottom aligned y=30
-  const pants = opts.pants ?? '#2B293D';
-  const shoes = opts.shoes ?? '#1F1A2C';
-  // Legs / boots (y 25..29)
-  px(ctx, 11, 25, pants, 4, 3);
-  px(ctx, 17, 25, pants, 4, 3);
+  // Compact chubby Kairosoft chibi proportions aligned at y=30
+  const pants = opts.pants ?? '#4A3628';
+  const shoes = opts.shoes ?? '#3B261D';
+  // Short stubby legs / boots (y 26..29)
+  px(ctx, 11, 26, pants, 4, 2);
+  px(ctx, 17, 26, pants, 4, 2);
   px(ctx, 10, 28, shoes, 5, 2);
   px(ctx, 17, 28, shoes, 5, 2);
 
-  // Torso (y 17..24)
-  px(ctx, 10, 17, opts.body, 12, 8);
-  px(ctx, 10, 22, opts.bodyShade, 12, 3);
-  // Arms
-  px(ctx, 7, 18, opts.body, 3, 5);
-  px(ctx, 22, 18, opts.body, 3, 5);
+  // Plump torso (y 18..25)
+  px(ctx, 10, 18, opts.body, 12, 8);
+  px(ctx, 9, 19, opts.body, 14, 6);
+  px(ctx, 10, 23, opts.bodyShade, 12, 3);
+  // Cute short arms
+  px(ctx, 7, 19, opts.body, 3, 4);
+  px(ctx, 22, 19, opts.body, 3, 4);
   px(ctx, 7, 23, opts.skin, 3, 2);
   px(ctx, 22, 23, opts.skin, 3, 2);
 
-  // Big Chibi Head (45% ratio, y 5..16)
-  px(ctx, 9, 6, opts.skin, 14, 11);
-  px(ctx, 8, 8, opts.skin, 16, 8);
-  // Eyes
-  const eyeColor = opts.eyes ?? '#1A1423';
-  px(ctx, 12, 11, eyeColor, 2, 3);
-  px(ctx, 18, 11, eyeColor, 2, 3);
-  px(ctx, 12, 11, '#FFFFFF', 1, 1);
-  px(ctx, 18, 11, '#FFFFFF', 1, 1);
+  // Big Round Chibi Head (y 5..17)
+  px(ctx, 9, 5, opts.skin, 14, 13);
+  px(ctx, 7, 7, opts.skin, 18, 9);
+  px(ctx, 8, 6, opts.skin, 16, 11);
 
-  if (opts.blush) {
-    px(ctx, 10, 14, opts.blush, 2, 1);
-    px(ctx, 20, 14, opts.blush, 2, 1);
-  }
+  // Classic Kairosoft 2x2 bean eyes (#2B1B14)
+  const eyeColor = opts.eyes ?? '#2B1B14';
+  px(ctx, 11, 11, eyeColor, 2, 2);
+  px(ctx, 19, 11, eyeColor, 2, 2);
+  px(ctx, 11, 11, '#FFFFFF', 1, 1);
+  px(ctx, 19, 11, '#FFFFFF', 1, 1);
+
+  // Warm rosy blush cheeks (enabled by default for cuteness)
+  const blushColor = opts.blush ?? '#FF9EB5';
+  px(ctx, 9, 13, blushColor, 2, 2);
+  px(ctx, 21, 13, blushColor, 2, 2);
 }

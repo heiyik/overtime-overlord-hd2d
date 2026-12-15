@@ -1,12 +1,43 @@
 import { CHEST_DEFS } from '../data/chests';
 import { MONSTER_DEFS } from '../data/monsters';
+import { FLOOR_BRUSHES } from '../data/rooms';
 import { TRAP_DEFS } from '../data/traps';
 import { MetaStats, SaveData } from '../data/types';
 
 export const SAVE_STORAGE_KEY = 'demon_lord_hd2d_save_v1';
 
+export const COLLECTIBLE_BLUEPRINT_KEYS = [
+  ...FLOOR_BRUSHES.filter((f) => f.id !== 'floor_erase').map((f) => ({
+    kind: 'floor' as const,
+    id: f.id,
+    spriteId: f.spriteId,
+    unlockKey: f.unlockKey,
+  })),
+  ...TRAP_DEFS.map((t) => ({
+    kind: 'trap' as const,
+    id: t.id,
+    spriteId: t.spriteId,
+    unlockKey: t.unlockKey,
+  })),
+  ...MONSTER_DEFS.map((m) => ({
+    kind: 'monster' as const,
+    id: m.id,
+    spriteId: m.spriteId,
+    unlockKey: m.unlockKey,
+  })),
+  ...CHEST_DEFS.map((c) => ({
+    kind: 'chest' as const,
+    id: c.id,
+    spriteId: c.spriteId,
+    unlockKey: c.unlockKey,
+  })),
+];
+
 export function getInitialUnlockedIds(): string[] {
   const ids = new Set<string>(['UNLOCK_INITIAL']);
+  for (const f of FLOOR_BRUSHES) {
+    if (f.initiallyUnlocked) ids.add(f.unlockKey);
+  }
   for (const t of TRAP_DEFS) {
     if (t.initiallyUnlocked) ids.add(t.unlockKey);
   }
@@ -32,6 +63,7 @@ export function createDefaultSaveData(): SaveData {
       rotationsCount: 0,
       chestLureCount: 0,
       monsterBlockSeconds: 0,
+      floorsModified: 0,
     },
   };
 }
@@ -57,6 +89,7 @@ function sanitizeSave(raw: unknown): SaveData {
     rotationsCount: Math.max(0, Number(obj.stats?.rotationsCount) || 0),
     chestLureCount: Math.max(0, Number(obj.stats?.chestLureCount) || 0),
     monsterBlockSeconds: Math.max(0, Number(obj.stats?.monsterBlockSeconds) || 0),
+    floorsModified: Math.max(0, Number(obj.stats?.floorsModified) || 0),
   };
 
   return {
@@ -100,7 +133,6 @@ export function decodeSavePayload(payload: string): SaveData | null {
   const trimmed = payload.trim();
   if (!trimmed) return null;
 
-  // Try raw JSON first
   if (trimmed.startsWith('{')) {
     try {
       const parsed = JSON.parse(trimmed);
@@ -113,7 +145,6 @@ export function decodeSavePayload(payload: string): SaveData | null {
     }
   }
 
-  // Otherwise decode Base64
   try {
     const binary = atob(trimmed);
     const bytes = new Uint8Array(binary.length);
@@ -153,6 +184,10 @@ export function evaluateNewUnlocks(
     }
   };
 
+  grant(
+    'unlock_swamp',
+    save.stats.floorsModified >= 12 || (ctx.dayCleared ?? 0) >= 2,
+  );
   grant('unlock_spring', save.stats.springTrapComboKills >= 10);
   grant(
     'unlock_flame',

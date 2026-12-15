@@ -1,54 +1,29 @@
-import { RoomBlueprint } from './types';
+import { FloorBrushDef, FloorBrushId } from './types';
 
-export const ROOM_BLUEPRINTS: RoomBlueprint[] = [
+export const FLOOR_BRUSHES: FloorBrushDef[] = [
   {
-    id: 'room_cross_2x2',
-    cost: 40,
-    cells: [
-      ['STONE', 'STONE'],
-      ['STONE', 'STONE'],
-    ],
+    id: 'floor_stone',
+    spriteId: 'tile_floor_stone',
     initiallyUnlocked: true,
     unlockKey: 'UNLOCK_INITIAL',
+    continuous: true,
   },
   {
-    id: 'room_kill_1x4',
-    cost: 45,
-    cells: [['STONE', 'STONE', 'STONE', 'STONE']],
+    id: 'floor_erase',
+    spriteId: 'obj_grass_brush',
     initiallyUnlocked: true,
     unlockKey: 'UNLOCK_INITIAL',
+    continuous: true,
   },
   {
-    id: 'room_l_bend_2x2',
-    cost: 35,
-    cells: [
-      ['STONE', 'STONE'],
-      ['STONE', 'STONE'],
-    ],
-    initiallyUnlocked: true,
-    unlockKey: 'UNLOCK_INITIAL',
-  },
-  {
-    id: 'room_treasure_3x3',
-    cost: 75,
-    cells: [
-      ['STONE', 'STONE', 'STONE'],
-      ['STONE', 'STONE', 'STONE'],
-      ['STONE', 'STONE', 'STONE'],
-    ],
-    initiallyUnlocked: true,
-    unlockKey: 'UNLOCK_INITIAL',
-  },
-  {
-    id: 'room_swamp_3x2',
-    cost: 65,
-    cells: [
-      ['SWAMP', 'SWAMP', 'SWAMP'],
-      ['SWAMP', 'SWAMP', 'SWAMP'],
-    ],
-    initiallyUnlocked: true,
-    unlockKey: 'UNLOCK_INITIAL',
+    id: 'floor_swamp',
+    spriteId: 'tile_floor_swamp',
+    initiallyUnlocked: false,
+    unlockKey: 'unlock_swamp',
+    continuous: true,
   },
 ];
 
-export const ROOM_MAP = Object.fromEntries(ROOM_BLUEPRINTS.map((r) => [r.id, r]));
+export const FLOOR_BRUSH_MAP: Record<FloorBrushId, FloorBrushDef> = Object.fromEntries(
+  FLOOR_BRUSHES.map((b) => [b.id, b]),
+) as Record<FloorBrushId, FloorBrushDef>;

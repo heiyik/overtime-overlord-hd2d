@@ -1,6 +1,7 @@
 import {
   AdventurerClassId,
   ChestId,
+  FloorBrushId,
   MonsterId,
   OverlordSkillId,
   TraitId,
@@ -65,6 +66,7 @@ export interface Translations {
     pathBlockedTooltip: string;
     pathBlockedToast: string;
     menuBtn: string;
+    rotateCamBtn: string;
     settingsMenuTitle: string;
     codexBtn: string;
     fullscreenBtn: string;
@@ -79,16 +81,12 @@ export interface Translations {
     selectTileForSeal: string;
   };
   dock: {
-    tabRooms: string;
-    tabTraps: string;
-    tabMonsters: string;
-    tabChests: string;
-    tabRoomsShort: string;
+    tabFloorShort: string;
     tabTrapsShort: string;
     tabMonstersShort: string;
     tabChestsShort: string;
-    toolMove: string;
-    toolSell: string;
+    browseBtn: string;
+    rotateObjShort: string;
     toolMoveShort: string;
     toolSellShort: string;
     rotateHint: string;
@@ -96,14 +94,13 @@ export interface Translations {
     moveHint: string;
     sellHint: string;
     selectedUnitMove: string;
+    inspectMoving: string;
+    brushTipMobile: string;
+    browseTipMobile: string;
     activeRelics: string;
-    validPlacement: string;
-    invalidPlacement: string;
-    tapDragHint: string;
   };
   errors: {
     notEnoughGold: string;
-    invalidRoomPos: string;
     invalidEntityPos: string;
     needWallAdjacent: string;
     cellOccupied: string;
@@ -118,11 +115,12 @@ export interface Translations {
       desc: string;
     }
   >;
-  rooms: Record<
-    string,
+  floors: Record<
+    FloorBrushId,
     {
       name: string;
       desc: string;
+      tag: string;
     }
   >;
   traps: Record<
@@ -212,7 +210,6 @@ export interface Translations {
     reroll: string;
     rerollCost: string;
     rareGuaranteed: string;
-    typeRoom: string;
     typeTrap: string;
     typeMonster: string;
     typeChest: string;
@@ -241,6 +238,10 @@ export interface Translations {
     playSfx: string;
     combosSection: string;
     unlocksSection: string;
+    collectionRate: string;
+    mysteryName: string;
+    mysteryHint: string;
+    blueprintGallery: string;
     exportBase64: string;
     copySuccess: string;
     downloadJson: string;
@@ -253,6 +254,7 @@ export interface Translations {
     resetConfirm: string;
     graphicsAudio: string;
     unlockToastTitle: string;
+    eurekaTitle: string;
   };
   sfxNames: Record<string, string>;
 }

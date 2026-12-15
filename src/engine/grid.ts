@@ -2,11 +2,11 @@ import { TRAP_MAP } from '../data/traps';
 import {
   CellKind,
   Direction,
+  FloorBrushId,
   GridPos,
   PlacedChest,
   PlacedMonster,
   PlacedTrap,
-  RoomBlueprint,
 } from '../data/types';
 
 export const GRID_SIZE = 16;
@@ -61,96 +61,46 @@ export function cloneGrid(grid: CellKind[][]): CellKind[][] {
   return grid.map((row) => [...row]);
 }
 
-export function rotateMatrix90<T>(
-  matrix: T[][],
-  times: number,
-): T[][] {
-  const steps = ((times % 4) + 4) % 4;
-  let current = matrix.map((r) => [...r]);
-  for (let s = 0; s < steps; s++) {
-    const h = current.length;
-    const w = current[0].length;
-    const next: T[][] = Array.from({ length: w }, () => new Array<T>(h));
-    for (let z = 0; z < h; z++) {
-      for (let x = 0; x < w; x++) {
-        next[x][h - 1 - z] = current[z][x];
-      }
-    }
-    current = next;
-  }
-  return current;
-}
-
-export function getRoomWorldCells(
-  blueprint: RoomBlueprint,
-  originX: number,
-  originZ: number,
-  rotation: Direction,
-): Array<{ x: number; z: number; kind: 'STONE' | 'SWAMP' }> {
-  const rotated = rotateMatrix90(blueprint.cells, rotation);
-  const out: Array<{ x: number; z: number; kind: 'STONE' | 'SWAMP' }> = [];
-  for (let dz = 0; dz < rotated.length; dz++) {
-    for (let dx = 0; dx < rotated[dz].length; dx++) {
-      out.push({
-        x: originX + dx,
-        z: originZ + dz,
-        kind: rotated[dz][dx],
-      });
-    }
-  }
-  return out;
-}
-
-export function canPlaceRoom(
+export function canPaintFloor(
   grid: CellKind[][],
-  blueprint: RoomBlueprint,
-  originX: number,
-  originZ: number,
-  rotation: Direction,
-): boolean {
-  const cells = getRoomWorldCells(blueprint, originX, originZ, rotation);
-  let touchesExisting = false;
-  let carvesNewVoid = false;
-
-  for (const c of cells) {
-    // Keep 1-tile outer margin (1..14) so perimeter walls always surround rooms
-    if (c.x < 1 || c.x > GRID_SIZE - 2 || c.z < 1 || c.z > GRID_SIZE - 2) {
-      return false;
-    }
-    const existing = grid[c.z][c.x];
-    if (existing === 'CORE' || existing === 'ENTRANCE' || existing === 'CARPET') {
-      return false;
-    }
-    if (existing !== 'VOID') {
-      // Do not allow full overlap or overwriting occupied rooms
-      return false;
-    }
-    carvesNewVoid = true;
-
-    for (const dir of [0, 1, 2, 3] as Direction[]) {
-      const vec = DIR_VECTORS[dir];
-      const nx = c.x + vec.x;
-      const nz = c.z + vec.z;
-      if (inBounds(nx, nz) && isWalkable(grid[nz][nx])) {
-        touchesExisting = true;
-      }
-    }
+  brushId: FloorBrushId,
+  x: number,
+  z: number,
+): { ok: boolean; reason?: 'protected' | 'same' | 'invalid' } {
+  // Keep 1-tile perimeter grass/wall rim (1..14)
+  if (x < 1 || x > GRID_SIZE - 2 || z < 1 || z > GRID_SIZE - 2) {
+    return { ok: false, reason: 'invalid' };
   }
-
-  return touchesExisting && carvesNewVoid;
+  const existing = grid[z][x];
+  if (existing === 'CORE' || existing === 'ENTRANCE' || existing === 'CARPET') {
+    return { ok: false, reason: 'protected' };
+  }
+  if (brushId === 'floor_stone') {
+    if (existing === 'STONE') return { ok: false, reason: 'same' };
+    return { ok: true };
+  }
+  if (brushId === 'floor_swamp') {
+    if (existing === 'SWAMP') return { ok: false, reason: 'same' };
+    return { ok: true };
+  }
+  // floor_erase
+  if (existing === 'VOID') return { ok: false, reason: 'same' };
+  return { ok: true };
 }
 
-export function applyRoomToGrid(
+export function applyFloorBrush(
   grid: CellKind[][],
-  blueprint: RoomBlueprint,
-  originX: number,
-  originZ: number,
-  rotation: Direction,
+  brushId: FloorBrushId,
+  x: number,
+  z: number,
 ): CellKind[][] {
   const next = cloneGrid(grid);
-  const cells = getRoomWorldCells(blueprint, originX, originZ, rotation);
-  for (const c of cells) {
-    next[c.z][c.x] = c.kind;
+  if (brushId === 'floor_stone') {
+    next[z][x] = 'STONE';
+  } else if (brushId === 'floor_swamp') {
+    next[z][x] = 'SWAMP';
+  } else {
+    next[z][x] = 'VOID';
   }
   return next;
 }
@@ -178,18 +128,6 @@ export function computeWallTiles(grid: CellKind[][]): GridPos[] {
   return walls;
 }
 
-export function hasAdjacentWall(grid: CellKind[][], x: number, z: number): boolean {
-  for (const dir of [0, 1, 2, 3] as Direction[]) {
-    const v = DIR_VECTORS[dir];
-    const nx = x + v.x;
-    const nz = z + v.z;
-    if (!inBounds(nx, nz) || grid[nz][nx] === 'VOID') {
-      return true;
-    }
-  }
-  return false;
-}
-
 export function findWallBackedDirection(
   grid: CellKind[][],
   x: number,
@@ -213,19 +151,6 @@ export function findWallBackedDirection(
     }
   }
   return null;
-}
-
-export function isWallTileWithOpenBack(
-  grid: CellKind[][],
-  x: number,
-  z: number,
-  dir: Direction,
-): boolean {
-  const backDir = ((dir + 2) % 4) as Direction;
-  const back = DIR_VECTORS[backDir];
-  const bx = x + back.x;
-  const bz = z + back.z;
-  return !inBounds(bx, bz) || grid[bz][bx] === 'VOID';
 }
 
 export function canPlaceTrap(

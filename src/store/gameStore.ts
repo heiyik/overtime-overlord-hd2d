@@ -3,7 +3,6 @@ import { audioEngine } from '../audio/audioEngine';
 import { CHEST_DEFS, CHEST_MAP } from '../data/chests';
 import { MONSTER_DEFS, MONSTER_MAP } from '../data/monsters';
 import { OVERLORD_SKILLS, RELIC_DEFS } from '../data/relics';
-import { ROOM_BLUEPRINTS, ROOM_MAP } from '../data/rooms';
 import { TRAP_DEFS, TRAP_MAP } from '../data/traps';
 import {
   ActiveAdventurer,
@@ -15,6 +14,7 @@ import {
   FloatingText,
   GamePhase,
   GridPos,
+  InspectedUnit,
   Locale,
   MonsterId,
   OverlordSkillId,
@@ -28,12 +28,11 @@ import {
   WaveSummary,
 } from '../data/types';
 import { generateWaveForDay } from '../data/waves';
-import { getTranslations } from '../i18n';
 import {
-  applyRoomToGrid,
+  applyFloorBrush,
+  canPaintFloor,
   canPlaceChest,
   canPlaceMonster,
-  canPlaceRoom,
   canPlaceTrap,
   CORE_POS,
   createInitialGrid,
@@ -49,6 +48,7 @@ import {
   persistSaveData,
 } from '../engine/saveSystem';
 import { SimulationState, stepInvasionSimulation } from '../engine/simulation';
+import { getTranslations } from '../i18n';
 
 const LANG_STORAGE_KEY = 'demon_lord_lang';
 
@@ -58,13 +58,6 @@ function getInitialLocale(): Locale {
     if (saved === 'en' || saved === 'zh-TW') return saved;
   }
   return 'zh-TW';
-}
-
-export interface MobilePendingPlacement {
-  x: number;
-  z: number;
-  selection: BuildSelection;
-  rotation: Direction;
 }
 
 export interface MoveSelection {
@@ -86,14 +79,15 @@ export interface GameStoreState {
   traps: PlacedTrap[];
   monsters: PlacedMonster[];
   chests: PlacedChest[];
-  ownedRooms: Record<string, number>;
   relics: string[];
-  // Build controls
-  activeTab: 'room' | 'trap' | 'monster' | 'chest';
+  // Build controls (Kairosoft brush & inspector)
+  activeTab: 'floor' | 'trap' | 'monster' | 'chest';
   selection: BuildSelection | null;
   rotation: Direction;
+  cameraAngleIndex: Direction;
+  inspectedUnit: InspectedUnit | null;
   moveSelection: MoveSelection | null;
-  mobilePending: MobilePendingPlacement | null;
+  lastPlacedTile: { x: number; z: number; seq: number } | null;
   // Invasion runtime
   speed: 0 | 1 | 2;
   waveElapsed: number;
@@ -141,15 +135,17 @@ export interface GameStoreState {
 
   startNewRun: () => void;
   returnToMainMenu: () => void;
-  setActiveTab: (tab: 'room' | 'trap' | 'monster' | 'chest') => void;
+  setActiveTab: (tab: 'floor' | 'trap' | 'monster' | 'chest') => void;
   setSelection: (sel: BuildSelection | null) => void;
   rotateSelection: () => void;
+  rotateCamera: (delta?: 1 | -1) => void;
+  clearInspectedUnit: () => void;
+  startMoveInspected: () => void;
+  sellInspected: () => void;
   setSpeed: (speed: 0 | 1 | 2) => void;
   togglePause: () => void;
-  setMobilePending: (pending: MobilePendingPlacement | null) => void;
-  confirmMobilePending: () => void;
 
-  handleTileClick: (x: number, z: number) => void;
+  handleTileClick: (x: number, z: number, opts?: { isDragPaint?: boolean }) => void;
   startInvasion: () => void;
   tickSimulation: (rawDt: number) => void;
   activateSkill: (skillId: OverlordSkillId) => void;
@@ -214,9 +210,6 @@ function generateRewards(
 
   const pool: RewardOption[] = [];
 
-  for (const r of ROOM_BLUEPRINTS) {
-    pool.push({ kind: 'room', id: r.id, rarity: 'common' });
-  }
   for (const t of TRAP_DEFS) {
     if (unlockedSet.has(t.unlockKey)) {
       pool.push({
@@ -253,7 +246,6 @@ function generateRewards(
   const picked: RewardOption[] = [];
   const usedKeys = new Set<string>();
 
-  // Boss wave guarantees Rare/Legendary relic or unit
   if (isBoss) {
     const rarePool = pool.filter(
       (p) => p.rarity === 'rare' || p.rarity === 'legendary',
@@ -283,13 +275,14 @@ const initialBfs = findShortestPathBFS(initialGrid, ENTRANCE_POS, CORE_POS);
 const initialEntities = makeStarterEntities();
 
 let toastTimer: number | null = null;
+let popCounter = 1;
 
 export const useGameStore = create<GameStoreState>((set, get) => ({
   locale: getInitialLocale(),
   phase: 'MAIN_MENU',
   day: 1,
   maxDays: 15,
-  gold: 180,
+  gold: 185,
   coreHp: 500,
   maxCoreHp: 500,
   grid: initialGrid,
@@ -298,19 +291,14 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   traps: initialEntities.traps,
   monsters: initialEntities.monsters,
   chests: initialEntities.chests,
-  ownedRooms: {
-    room_cross_2x2: 2,
-    room_kill_1x4: 1,
-    room_l_bend_2x2: 1,
-    room_treasure_3x3: 0,
-    room_swamp_3x2: 0,
-  },
   relics: [],
-  activeTab: 'trap',
+  activeTab: 'floor',
   selection: null,
   rotation: 0,
+  cameraAngleIndex: 0,
+  inspectedUnit: null,
   moveSelection: null,
-  mobilePending: null,
+  lastPlacedTile: null,
   speed: 1,
   waveElapsed: 0,
   adventurers: [],
@@ -342,7 +330,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   unlockToasts: [],
   codexOpen: false,
   codexTab: 'atlas',
-  tiltShiftEnabled: true,
+  tiltShiftEnabled: false,
   sfxMuted: false,
   bgmEnabled: false,
   saveData: loadSaveData(),
@@ -387,7 +375,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       if (toastTimer !== null) window.clearTimeout(toastTimer);
       toastTimer = window.setTimeout(() => {
         set({ toastMessage: null });
-      }, 2800);
+      }, 2400);
     }
   },
 
@@ -418,19 +406,13 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       traps: starter.traps,
       monsters: starter.monsters,
       chests: starter.chests,
-      ownedRooms: {
-        room_cross_2x2: 2,
-        room_kill_1x4: 1,
-        room_l_bend_2x2: 1,
-        room_treasure_3x3: 0,
-        room_swamp_3x2: 0,
-      },
       relics: [],
-      activeTab: 'trap',
-      selection: { category: 'trap', id: 'TRAP_SLIME_PAD' },
+      activeTab: 'floor',
+      selection: null,
       rotation: 0,
+      inspectedUnit: null,
       moveSelection: null,
-      mobilePending: null,
+      lastPlacedTile: null,
       speed: 1,
       waveElapsed: 0,
       adventurers: [],
@@ -478,18 +460,24 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       bubbles: [],
       floatingTexts: [],
       selection: null,
+      inspectedUnit: null,
       moveSelection: null,
-      mobilePending: null,
+      lastPlacedTile: null,
     });
   },
 
-  setActiveTab: (tab) => set({ activeTab: tab, moveSelection: null }),
+  setActiveTab: (tab) =>
+    set({
+      activeTab: tab,
+      inspectedUnit: null,
+      moveSelection: null,
+    }),
 
   setSelection: (sel) =>
     set({
       selection: sel,
+      inspectedUnit: null,
       moveSelection: null,
-      mobilePending: null,
     }),
 
   rotateSelection: () => {
@@ -504,14 +492,75 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
 
     set((prev) => ({
       rotation: nextRot,
-      mobilePending: prev.mobilePending
-        ? { ...prev.mobilePending, rotation: nextRot }
-        : null,
       saveData: save,
       unlockToasts:
         unlocked.length > 0
           ? [...prev.unlockToasts, ...unlocked]
           : prev.unlockToasts,
+    }));
+  },
+
+  rotateCamera: (delta = 1) => {
+    audioEngine.unlock();
+    audioEngine.play('sfx_rotate');
+    set((s) => ({
+      cameraAngleIndex: (((s.cameraAngleIndex + delta) % 4 + 4) % 4) as Direction,
+    }));
+  },
+
+  clearInspectedUnit: () =>
+    set({ inspectedUnit: null, moveSelection: null }),
+
+  startMoveInspected: () => {
+    const unit = get().inspectedUnit;
+    if (!unit) return;
+    set({
+      moveSelection: { kind: unit.kind, uid: unit.uid },
+    });
+  },
+
+  sellInspected: () => {
+    const state = get();
+    const unit = state.inspectedUnit;
+    if (!unit || state.phase !== 'BUILD_PHASE') return;
+
+    if (unit.kind === 'monster') {
+      const m = state.monsters.find((item) => item.uid === unit.uid);
+      if (!m) return;
+      const refund = Math.round(MONSTER_MAP[m.defId].cost * 0.8);
+      audioEngine.play('sfx_coin_gain');
+      set((s) => ({
+        monsters: s.monsters.filter((item) => item.uid !== unit.uid),
+        gold: s.gold + refund,
+        inspectedUnit: null,
+        moveSelection: null,
+      }));
+      return;
+    }
+
+    if (unit.kind === 'chest') {
+      const c = state.chests.find((item) => item.uid === unit.uid);
+      if (!c) return;
+      const refund = Math.round(CHEST_MAP[c.defId].cost * 0.8);
+      audioEngine.play('sfx_coin_gain');
+      set((s) => ({
+        chests: s.chests.filter((item) => item.uid !== unit.uid),
+        gold: s.gold + refund,
+        inspectedUnit: null,
+        moveSelection: null,
+      }));
+      return;
+    }
+
+    const tr = state.traps.find((item) => item.uid === unit.uid);
+    if (!tr) return;
+    const refund = Math.round(TRAP_MAP[tr.defId].cost * 0.8);
+    audioEngine.play('sfx_coin_gain');
+    set((s) => ({
+      traps: s.traps.filter((item) => item.uid !== unit.uid),
+      gold: s.gold + refund,
+      inspectedUnit: null,
+      moveSelection: null,
     }));
   },
 
@@ -522,24 +571,12 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       speed: s.speed === 0 ? 1 : 0,
     })),
 
-  setMobilePending: (pending) => set({ mobilePending: pending }),
-
-  confirmMobilePending: () => {
-    const pending = get().mobilePending;
-    if (!pending) return;
-    set({
-      selection: pending.selection,
-      rotation: pending.rotation,
-      mobilePending: null,
-    });
-    get().handleTileClick(pending.x, pending.z);
-  },
-
-  handleTileClick: (x, z) => {
+  handleTileClick: (x, z, opts) => {
     audioEngine.unlock();
     const state = get();
     const t = getTranslations(state.locale);
     const sel = state.selection;
+    const isDragPaint = Boolean(opts?.isDragPaint);
 
     // During Invasion, only allow targeting Emergency Seal skill
     if (state.phase === 'INVASION_PHASE') {
@@ -564,188 +601,194 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       return;
     }
 
-    if (state.phase !== 'BUILD_PHASE' || !sel) return;
+    if (state.phase !== 'BUILD_PHASE') return;
 
-    // 1. Sell tool (80% refund)
-    if (sel.category === 'tool' && sel.id === 'sell') {
-      const mIdx = state.monsters.findIndex((m) => m.x === x && m.z === z);
-      if (mIdx >= 0) {
-        const mon = state.monsters[mIdx];
-        const refund = Math.round(MONSTER_MAP[mon.defId].cost * 0.8);
-        audioEngine.play('sfx_coin_gain');
+    // 1. Active unit move destination
+    if (state.moveSelection) {
+      const mv = state.moveSelection;
+      if (mv.kind === 'monster') {
+        const check = canPlaceMonster(
+          state.grid,
+          state.monsters.filter((m) => m.uid !== mv.uid),
+          state.chests,
+          x,
+          z,
+        );
+        if (!check.ok) {
+          state.showToast(t.errors.invalidEntityPos);
+          set({ moveSelection: null });
+          return;
+        }
+        audioEngine.play('sfx_place_tile');
         set((s) => ({
-          monsters: s.monsters.filter((_, i) => i !== mIdx),
-          gold: s.gold + refund,
+          monsters: s.monsters.map((m) =>
+            m.uid === mv.uid
+              ? { ...m, x, z, homeX: x, homeZ: z, worldX: x, worldZ: z }
+              : m,
+          ),
+          moveSelection: null,
+          inspectedUnit: null,
+          lastPlacedTile: { x, z, seq: popCounter++ },
         }));
         return;
       }
-      const cIdx = state.chests.findIndex((c) => c.x === x && c.z === z);
-      if (cIdx >= 0) {
-        const ch = state.chests[cIdx];
-        const refund = Math.round(CHEST_MAP[ch.defId].cost * 0.8);
-        audioEngine.play('sfx_coin_gain');
+
+      if (mv.kind === 'chest') {
+        const check = canPlaceChest(
+          state.grid,
+          state.traps,
+          state.monsters,
+          state.chests.filter((c) => c.uid !== mv.uid),
+          x,
+          z,
+        );
+        if (!check.ok) {
+          state.showToast(t.errors.invalidEntityPos);
+          set({ moveSelection: null });
+          return;
+        }
+        audioEngine.play('sfx_place_tile');
         set((s) => ({
-          chests: s.chests.filter((_, i) => i !== cIdx),
-          gold: s.gold + refund,
+          chests: s.chests.map((c) => (c.uid === mv.uid ? { ...c, x, z } : c)),
+          moveSelection: null,
+          inspectedUnit: null,
+          lastPlacedTile: { x, z, seq: popCounter++ },
         }));
         return;
       }
-      const tIdx = state.traps.findIndex((tr) => tr.x === x && tr.z === z);
-      if (tIdx >= 0) {
-        const tr = state.traps[tIdx];
-        const refund = Math.round(TRAP_MAP[tr.defId].cost * 0.8);
-        audioEngine.play('sfx_coin_gain');
-        set((s) => ({
-          traps: s.traps.filter((_, i) => i !== tIdx),
-          gold: s.gold + refund,
-        }));
+
+      const trap = state.traps.find((tr2) => tr2.uid === mv.uid);
+      if (!trap) {
+        set({ moveSelection: null, inspectedUnit: null });
         return;
+      }
+      const check = canPlaceTrap(
+        state.grid,
+        state.traps.filter((tr2) => tr2.uid !== mv.uid),
+        state.chests,
+        trap.defId,
+        x,
+        z,
+        state.rotation,
+      );
+      if (!check.ok) {
+        state.showToast(
+          check.reason === 'needWall'
+            ? t.errors.needWallAdjacent
+            : t.errors.invalidEntityPos,
+        );
+        set({ moveSelection: null });
+        return;
+      }
+      audioEngine.play('sfx_place_tile');
+      set((s) => ({
+        traps: s.traps.map((tr2) =>
+          tr2.uid === mv.uid ? { ...tr2, x, z, dir: check.resolvedDir } : tr2,
+        ),
+        moveSelection: null,
+        inspectedUnit: null,
+        lastPlacedTile: { x, z, seq: popCounter++ },
+      }));
+      return;
+    }
+
+    // 2. Browse Mode (no brush selected) -> inspect existing placed unit on click/tap
+    if (!sel) {
+      const mon = state.monsters.find((m) => m.x === x && m.z === z);
+      if (mon) {
+        set({ inspectedUnit: { kind: 'monster', uid: mon.uid, x, z } });
+        return;
+      }
+      const ch = state.chests.find((c) => c.x === x && c.z === z);
+      if (ch) {
+        set({ inspectedUnit: { kind: 'chest', uid: ch.uid, x, z } });
+        return;
+      }
+      const tr = state.traps.find((tr2) => tr2.x === x && tr2.z === z);
+      if (tr) {
+        set({ inspectedUnit: { kind: 'trap', uid: tr.uid, x, z } });
+        return;
+      }
+      if (state.inspectedUnit) {
+        set({ inspectedUnit: null });
       }
       return;
     }
 
-    // 2. Move tool (free repositioning in BUILD_PHASE)
-    if (sel.category === 'tool' && sel.id === 'move') {
-      if (!state.moveSelection) {
-        const mon = state.monsters.find((m) => m.x === x && m.z === z);
-        if (mon) {
-          set({ moveSelection: { kind: 'monster', uid: mon.uid } });
-          return;
-        }
-        const ch = state.chests.find((c) => c.x === x && c.z === z);
-        if (ch) {
-          set({ moveSelection: { kind: 'chest', uid: ch.uid } });
-          return;
-        }
-        const tr = state.traps.find((tr2) => tr2.x === x && tr2.z === z);
-        if (tr) {
-          set({ moveSelection: { kind: 'trap', uid: tr.uid } });
-          return;
+    // 3. Free 1x1 Floor Brush (Stone / Swamp / Grass Erase)
+    if (sel.category === 'floor') {
+      const check = canPaintFloor(state.grid, sel.id, x, z);
+      if (!check.ok) {
+        if (!isDragPaint && check.reason === 'protected') {
+          state.showToast(t.errors.coreOrEntranceProtected);
         }
         return;
-      } else {
-        const mv = state.moveSelection;
-        if (mv.kind === 'monster') {
-          const check = canPlaceMonster(
-            state.grid,
-            state.monsters.filter((m) => m.uid !== mv.uid),
-            state.chests,
-            x,
-            z,
-          );
-          if (!check.ok) {
-            state.showToast(t.errors.invalidEntityPos);
-            set({ moveSelection: null });
-            return;
-          }
-          audioEngine.play('sfx_place_tile');
-          set((s) => ({
-            monsters: s.monsters.map((m) =>
-              m.uid === mv.uid
-                ? { ...m, x, z, homeX: x, homeZ: z, worldX: x, worldZ: z }
-                : m,
-            ),
-            moveSelection: null,
-          }));
-          return;
-        }
-        if (mv.kind === 'chest') {
-          const check = canPlaceChest(
-            state.grid,
-            state.traps,
-            state.monsters,
-            state.chests.filter((c) => c.uid !== mv.uid),
-            x,
-            z,
-          );
-          if (!check.ok) {
-            state.showToast(t.errors.invalidEntityPos);
-            set({ moveSelection: null });
-            return;
-          }
-          audioEngine.play('sfx_place_tile');
-          set((s) => ({
-            chests: s.chests.map((c) =>
-              c.uid === mv.uid ? { ...c, x, z } : c,
-            ),
-            moveSelection: null,
-          }));
-          return;
-        }
-        if (mv.kind === 'trap') {
-          const trap = state.traps.find((tr2) => tr2.uid === mv.uid);
-          if (!trap) {
-            set({ moveSelection: null });
-            return;
-          }
-          const check = canPlaceTrap(
-            state.grid,
-            state.traps.filter((tr2) => tr2.uid !== mv.uid),
-            state.chests,
-            trap.defId,
-            x,
-            z,
-            state.rotation,
-          );
-          if (!check.ok) {
-            state.showToast(
-              check.reason === 'needWall'
-                ? t.errors.needWallAdjacent
-                : t.errors.invalidEntityPos,
-            );
-            set({ moveSelection: null });
-            return;
-          }
-          audioEngine.play('sfx_place_tile');
-          set((s) => ({
-            traps: s.traps.map((tr2) =>
-              tr2.uid === mv.uid ? { ...tr2, x, z, dir: check.resolvedDir } : tr2,
-            ),
-            moveSelection: null,
-          }));
-          return;
-        }
       }
-    }
 
-    // 3. Place Room Tile
-    if (sel.category === 'room') {
-      const bp = ROOM_MAP[sel.id];
-      if (!bp) return;
-      const freeCount = state.ownedRooms[sel.id] ?? 0;
-      const actualCost = freeCount > 0 ? 0 : bp.cost;
-      if (state.gold < actualCost) {
-        state.showToast(t.errors.notEnoughGold);
-        return;
-      }
-      if (!canPlaceRoom(state.grid, bp, x, z, state.rotation)) {
-        state.showToast(t.errors.invalidRoomPos);
-        return;
-      }
-      const nextGrid = applyRoomToGrid(state.grid, bp, x, z, state.rotation);
+      const nextGrid = applyFloorBrush(state.grid, sel.id, x, z);
       const bfs = findShortestPathBFS(nextGrid, ENTRANCE_POS, CORE_POS);
+
+      // If turning floor back into grass wall, refund 80% of any unit on that tile
+      let nextTraps = state.traps;
+      let nextMonsters = state.monsters;
+      let nextChests = state.chests;
+      let refundGold = 0;
+
+      if (sel.id === 'floor_erase') {
+        const remTraps = state.traps.filter((tr) => tr.x === x && tr.z === z);
+        const remMons = state.monsters.filter((m) => m.x === x && m.z === z);
+        const remChests = state.chests.filter((c) => c.x === x && c.z === z);
+
+        for (const tr of remTraps) refundGold += Math.round(TRAP_MAP[tr.defId].cost * 0.8);
+        for (const m of remMons) refundGold += Math.round(MONSTER_MAP[m.defId].cost * 0.8);
+        for (const c of remChests) refundGold += Math.round(CHEST_MAP[c.defId].cost * 0.8);
+
+        if (remTraps.length > 0) {
+          nextTraps = state.traps.filter((tr) => !(tr.x === x && tr.z === z));
+        }
+        if (remMons.length > 0) {
+          nextMonsters = state.monsters.filter((m) => !(m.x === x && m.z === z));
+        }
+        if (remChests.length > 0) {
+          nextChests = state.chests.filter((c) => !(c.x === x && c.z === z));
+        }
+      }
+
+      const save = { ...state.saveData, stats: { ...state.saveData.stats } };
+      save.stats.floorsModified += 1;
+      const newUnlocks = evaluateNewUnlocks(save, {});
+      persistSaveData(save);
+
       audioEngine.play('sfx_place_tile');
       set((s) => ({
         grid: nextGrid,
         bfsConnected: bfs.connected,
         bfsPath: bfs.path,
-        gold: s.gold - actualCost,
-        ownedRooms: {
-          ...s.ownedRooms,
-          [sel.id]: Math.max(0, (s.ownedRooms[sel.id] ?? 0) - 1),
-        },
+        traps: nextTraps,
+        monsters: nextMonsters,
+        chests: nextChests,
+        gold: s.gold + refundGold,
+        inspectedUnit: null,
+        lastPlacedTile: { x, z, seq: popCounter++ },
+        saveData: save,
+        unlockToasts:
+          newUnlocks.length > 0
+            ? [...s.unlockToasts, ...newUnlocks]
+            : s.unlockToasts,
       }));
       return;
     }
 
-    // 4. Place Trap
+    // 4. Direct Place Trap
     if (sel.category === 'trap') {
       const def = TRAP_MAP[sel.id as TrapId];
       if (!def) return;
+      if (isDragPaint && !def.continuous) return;
+
       const discount = state.relics.includes('relic_torch_discount') ? 0.85 : 1.0;
       const cost = Math.round(def.cost * discount);
       if (state.gold < cost) {
-        state.showToast(t.errors.notEnoughGold);
+        if (!isDragPaint) state.showToast(t.errors.notEnoughGold);
         return;
       }
       const check = canPlaceTrap(
@@ -758,15 +801,19 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         state.rotation,
       );
       if (!check.ok) {
-        if (check.reason === 'protected') state.showToast(t.errors.coreOrEntranceProtected);
-        else if (check.reason === 'needWall') state.showToast(t.errors.needWallAdjacent);
-        else if (check.reason === 'occupied') state.showToast(t.errors.cellOccupied);
-        else state.showToast(t.errors.invalidEntityPos);
+        if (!isDragPaint) {
+          if (check.reason === 'protected') state.showToast(t.errors.coreOrEntranceProtected);
+          else if (check.reason === 'needWall') state.showToast(t.errors.needWallAdjacent);
+          else if (check.reason === 'occupied') state.showToast(t.errors.cellOccupied);
+          else state.showToast(t.errors.invalidEntityPos);
+        }
         return;
       }
       audioEngine.play('sfx_place_tile');
       set((s) => ({
         gold: s.gold - cost,
+        inspectedUnit: null,
+        lastPlacedTile: { x, z, seq: popCounter++ },
         traps: [
           ...s.traps,
           {
@@ -785,8 +832,9 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       return;
     }
 
-    // 5. Place Monster
+    // 5. Direct Place Monster
     if (sel.category === 'monster') {
+      if (isDragPaint) return;
       const def = MONSTER_MAP[sel.id as MonsterId];
       if (!def) return;
       if (state.gold < def.cost) {
@@ -807,6 +855,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       audioEngine.play('sfx_place_tile');
       set((s) => ({
         gold: s.gold - def.cost,
+        inspectedUnit: null,
+        lastPlacedTile: { x, z, seq: popCounter++ },
         monsters: [
           ...s.monsters,
           {
@@ -833,8 +883,9 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       return;
     }
 
-    // 6. Place Chest
+    // 6. Direct Place Chest
     if (sel.category === 'chest') {
+      if (isDragPaint) return;
       const def = CHEST_MAP[sel.id as ChestId];
       if (!def) return;
       if (state.gold < def.cost) {
@@ -862,6 +913,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       audioEngine.play('sfx_place_tile');
       set((s) => ({
         gold: s.gold - def.cost,
+        inspectedUnit: null,
+        lastPlacedTile: { x, z, seq: popCounter++ },
         chests: [
           ...s.chests,
           {
@@ -892,7 +945,6 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const wave = generateWaveForDay(s.day);
     audioEngine.play('sfx_wave_start');
 
-    // Reset monsters & traps cleanly at start of invasion
     const freshMonsters: PlacedMonster[] = s.monsters
       .filter((m) => !m.isMiniSlime && !m.isConvertedMimic)
       .map((m) => {
@@ -932,8 +984,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       bfsConnected: bfs.connected,
       bfsPath: bfs.path,
       selection: null,
+      inspectedUnit: null,
       moveSelection: null,
-      mobilePending: null,
       speed: s.speed === 0 ? 1 : s.speed,
       waveElapsed: 0,
       adventurers: wave,
@@ -968,7 +1020,6 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const dt = Math.min(0.05, rawDt) * s.speed;
     const t = getTranslations(s.locale);
 
-    // Tick skill cooldowns
     const nextCd = {
       skill_seal: Math.max(0, s.skillCooldowns.skill_seal - dt),
       skill_darkness: Math.max(0, s.skillCooldowns.skill_darkness - dt),
@@ -1035,9 +1086,10 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         (m) => m.alive && !m.isMiniSlime && !m.isConvertedMimic,
       ).length;
       const unopenedChests = simState.chests.filter((c) => !c.opened).length;
-      const cursedVaultBonus = simState.chests
-        .filter((c) => c.defId === 'CHEST_CURSED_GOLD' && !c.opened)
-        .length * 120;
+      const cursedVaultBonus =
+        simState.chests.filter(
+          (c) => c.defId === 'CHEST_CURSED_GOLD' && !c.opened,
+        ).length * 120;
 
       const monsterBonus = survivingMonsters * 10;
       const chestDividend = unopenedChests * 15;
@@ -1081,7 +1133,6 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       });
       persistSaveData(save);
 
-      // Revive regular monsters for post-wave / next build phase
       const revivedMonsters = simState.monsters
         .filter((m) => !m.isMiniSlime && !m.isConvertedMimic)
         .map((m) => {
@@ -1103,7 +1154,12 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           gold: finalGold,
           monsters: revivedMonsters,
           traps: simState.traps,
-          chests: simState.chests.map((c) => ({ ...c, opened: false, triggered: false, openingProgress: 0 })),
+          chests: simState.chests.map((c) => ({
+            ...c,
+            opened: false,
+            triggered: false,
+            openingProgress: 0,
+          })),
           adventurers: [],
           projectiles: [],
           waveSummary: summary,
@@ -1123,8 +1179,19 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         phase: 'REWARD_PHASE',
         gold: finalGold,
         monsters: revivedMonsters,
-        traps: simState.traps.map((tr) => ({ ...tr, cooldownTimer: 0, activeAnimTimer: 0, disarmed: false })),
-        chests: simState.chests.map((c) => ({ ...c, opened: false, triggered: false, openingProgress: 0, poisonTimer: 0 })),
+        traps: simState.traps.map((tr) => ({
+          ...tr,
+          cooldownTimer: 0,
+          activeAnimTimer: 0,
+          disarmed: false,
+        })),
+        chests: simState.chests.map((c) => ({
+          ...c,
+          opened: false,
+          triggered: false,
+          openingProgress: 0,
+          poisonTimer: 0,
+        })),
         adventurers: [],
         projectiles: [],
         bubbles: [],
@@ -1144,7 +1211,6 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       return;
     }
 
-    // Normal ongoing tick
     let saveChanged = false;
     const save = { ...s.saveData, stats: { ...s.saveData.stats } };
     if (simState.springCombosDelta > 0) {
@@ -1227,15 +1293,10 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     let nextCoreHp = s.coreHp;
     let nextMaxCoreHp = s.maxCoreHp;
     const nextRelics = [...s.relics];
-    const nextOwnedRooms = { ...s.ownedRooms };
     let nextSel: BuildSelection | null = s.selection;
     let nextTab = s.activeTab;
 
-    if (opt.kind === 'room') {
-      nextOwnedRooms[opt.id] = (nextOwnedRooms[opt.id] ?? 0) + 1;
-      nextTab = 'room';
-      nextSel = { category: 'room', id: opt.id };
-    } else if (opt.kind === 'trap') {
+    if (opt.kind === 'trap') {
       nextGold += TRAP_MAP[opt.id].cost;
       nextTab = 'trap';
       nextSel = { category: 'trap', id: opt.id };
@@ -1266,9 +1327,10 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       coreHp: nextCoreHp,
       maxCoreHp: nextMaxCoreHp,
       relics: nextRelics,
-      ownedRooms: nextOwnedRooms,
       activeTab: nextTab,
       selection: nextSel,
+      inspectedUnit: null,
+      moveSelection: null,
       waveSummary: null,
       rewardOptions: [],
     });

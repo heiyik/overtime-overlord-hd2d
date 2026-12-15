@@ -15,7 +15,6 @@ const EMPTY_OVERLAY: ProjectedOverlay = {
   entities: [],
   bubbles: [],
   floats: [],
-  mobileAnchor: null,
 };
 
 export const App: React.FC = () => {
@@ -45,7 +44,7 @@ export const App: React.FC = () => {
   }, []);
 
   return (
-    <div className="relative w-full h-full overflow-hidden bg-[#120F1E]">
+    <div className="relative w-full h-full overflow-hidden bg-[#9BD4E8]">
       {/* Fullscreen Three.js HD-2D Viewport */}
       <div
         ref={containerRef}

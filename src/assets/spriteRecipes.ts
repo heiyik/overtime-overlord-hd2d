@@ -17,97 +17,135 @@ export interface SpriteFrames {
   extra2?: HTMLCanvasElement;
 }
 
+function makeGrassTile(): SpriteFrames {
+  const { canvas, ctx } = createPixelCanvas(32, 32);
+  px(ctx, 0, 0, '#8AC978', 32, 32);
+  // Soft sunlit meadow patches
+  px(ctx, 2, 3, '#9BD889', 9, 6);
+  px(ctx, 18, 16, '#9BD889', 10, 7);
+  px(ctx, 6, 20, '#78B666', 8, 5);
+  px(ctx, 20, 4, '#78B666', 6, 4);
+  // Tiny grass blades
+  px(ctx, 5, 7, '#64A254', 1, 2);
+  px(ctx, 7, 6, '#B7EB9D', 1, 2);
+  px(ctx, 24, 21, '#64A254', 1, 2);
+  px(ctx, 26, 20, '#B7EB9D', 1, 2);
+  px(ctx, 14, 12, '#64A254', 1, 2);
+  // Cute tiny wildflowers
+  px(ctx, 9, 25, '#FFF8D6', 2, 2);
+  px(ctx, 10, 26, '#FFB703', 1, 1);
+  px(ctx, 25, 9, '#FFD1DC', 2, 2);
+  px(ctx, 26, 10, '#FF758F', 1, 1);
+  return { idle0: canvas };
+}
+
+function makeGrassBrushIcon(): SpriteFrames {
+  const { canvas, ctx } = createPixelCanvas(32, 32);
+  // Isometric/chibi turf cube icon for Fill Wall brush
+  px(ctx, 5, 7, '#8AC978', 22, 10);
+  px(ctx, 7, 8, '#A7E395', 18, 4);
+  px(ctx, 5, 17, '#A47148', 22, 9);
+  px(ctx, 7, 19, '#8B5A3C', 18, 5);
+  px(ctx, 5, 16, '#64A254', 22, 2);
+  // Cute flowers & spade sparkle
+  px(ctx, 10, 10, '#FFF8D6', 2, 2);
+  px(ctx, 19, 11, '#FFD1DC', 2, 2);
+  const out = applyOutline(canvas);
+  return { idle0: out };
+}
+
 function makeFloorStone(): SpriteFrames {
   const { canvas, ctx } = createPixelCanvas(32, 32);
-  px(ctx, 0, 0, '#4D4A6B', 32, 32);
-  // Crisp mortar seams
-  px(ctx, 0, 0, '#232036', 32, 1);
-  px(ctx, 0, 16, '#232036', 32, 1);
-  px(ctx, 15, 0, '#232036', 1, 16);
-  px(ctx, 31, 16, '#232036', 1, 16);
-  px(ctx, 7, 16, '#232036', 1, 16);
-  // Brighter top bevels & stone texture
-  px(ctx, 1, 1, '#66628A', 13, 2);
-  px(ctx, 17, 1, '#615D85', 13, 2);
-  px(ctx, 8, 17, '#66628A', 14, 2);
-  px(ctx, 21, 9, '#393652', 4, 1);
-  px(ctx, 4, 24, '#393652', 5, 1);
-  // Corner moss (#58916A)
-  px(ctx, 1, 1, '#58916A', 3, 2);
-  px(ctx, 2, 3, '#427352', 2, 1);
-  px(ctx, 27, 28, '#58916A', 3, 3);
-  px(ctx, 26, 29, '#76B88B', 1, 1);
+  // Warm sunny sandy-stone tiles (#D4B483 / #C19A6B)
+  px(ctx, 0, 0, '#D4B483', 32, 32);
+  // Crisp warm wood-tan mortar seams
+  px(ctx, 0, 0, '#9E7B4F', 32, 1);
+  px(ctx, 0, 16, '#9E7B4F', 32, 1);
+  px(ctx, 15, 0, '#9E7B4F', 1, 16);
+  px(ctx, 31, 16, '#9E7B4F', 1, 16);
+  px(ctx, 7, 16, '#9E7B4F', 1, 16);
+  // Brighter sunlit tile bevels & cozy variation
+  px(ctx, 1, 1, '#E6CCA0', 13, 2);
+  px(ctx, 17, 1, '#E6CCA0', 13, 2);
+  px(ctx, 8, 17, '#E6CCA0', 14, 2);
+  px(ctx, 17, 18, '#C19A6B', 11, 12);
+  px(ctx, 21, 9, '#B58D5E', 4, 1);
+  px(ctx, 4, 24, '#B58D5E', 5, 1);
+  // Cute corner clover moss
+  px(ctx, 1, 1, '#77C66E', 3, 2);
+  px(ctx, 2, 3, '#5FA857', 2, 1);
+  px(ctx, 27, 28, '#77C66E', 3, 3);
+  px(ctx, 26, 29, '#9CE38D', 1, 1);
   return { idle0: canvas };
 }
 
 function makeFloorCarpet(): SpriteFrames {
   const { canvas, ctx } = createPixelCanvas(32, 32);
-  px(ctx, 0, 0, '#8C2D3D', 32, 32);
-  // Gold border trim (#E5B84B)
-  px(ctx, 0, 0, '#E5B84B', 32, 2);
-  px(ctx, 0, 30, '#E5B84B', 32, 2);
-  px(ctx, 0, 0, '#E5B84B', 2, 32);
-  px(ctx, 30, 0, '#E5B84B', 2, 32);
-  // Inner subtle diamond motif
-  px(ctx, 4, 4, '#6E1F2E', 24, 24);
-  px(ctx, 6, 6, '#9E3446', 20, 20);
-  px(ctx, 14, 12, '#E5B84B', 4, 8);
-  px(ctx, 12, 14, '#E5B84B', 8, 4);
-  px(ctx, 14, 14, '#8C2D3D', 4, 4);
+  px(ctx, 0, 0, '#D94E5F', 32, 32);
+  // Warm golden trim (#FFD45E)
+  px(ctx, 0, 0, '#FFD45E', 32, 2);
+  px(ctx, 0, 30, '#FFD45E', 32, 2);
+  px(ctx, 0, 0, '#FFD45E', 2, 32);
+  px(ctx, 30, 0, '#FFD45E', 2, 32);
+  // Cheerful royal runner motif
+  px(ctx, 4, 4, '#B83B4A', 24, 24);
+  px(ctx, 6, 6, '#E86171', 20, 20);
+  px(ctx, 14, 12, '#FFD45E', 4, 8);
+  px(ctx, 12, 14, '#FFD45E', 8, 4);
+  px(ctx, 14, 14, '#D94E5F', 4, 4);
   return { idle0: canvas };
 }
 
 function makeFloorSwamp(): SpriteFrames {
   const { canvas, ctx } = createPixelCanvas(32, 32);
-  px(ctx, 0, 0, '#27433A', 32, 32);
-  px(ctx, 2, 3, '#345E4C', 11, 7);
-  px(ctx, 16, 14, '#345E4C', 13, 10);
-  px(ctx, 4, 20, '#1D332D', 9, 8);
-  // Toxic glowing bubbles
-  drawCirclePx(ctx, 9, 9, 2, 2, '#52B788');
-  px(ctx, 8, 8, '#B7E4C7', 1, 1);
-  drawCirclePx(ctx, 23, 22, 3, 2, '#52B788');
-  px(ctx, 22, 21, '#D8F3DC', 1, 1);
-  px(ctx, 26, 6, '#74C69D', 2, 2);
+  px(ctx, 0, 0, '#43B581', 32, 32);
+  px(ctx, 2, 3, '#5FD19A', 11, 7);
+  px(ctx, 16, 14, '#5FD19A', 13, 10);
+  px(ctx, 4, 20, '#329669', 9, 8);
+  // Cute glowing mint bubbles
+  drawCirclePx(ctx, 9, 9, 2, 2, '#99F6CC');
+  px(ctx, 8, 8, '#FFFFFF', 1, 1);
+  drawCirclePx(ctx, 23, 22, 3, 2, '#99F6CC');
+  px(ctx, 22, 21, '#FFFFFF', 1, 1);
+  px(ctx, 26, 6, '#B8FFE0', 2, 2);
   return { idle0: canvas };
 }
 
 function makeFloorEntrance(): SpriteFrames {
   const { canvas, ctx } = createPixelCanvas(32, 32);
-  px(ctx, 0, 0, '#2B293D', 32, 32);
-  px(ctx, 2, 2, '#413E5E', 28, 28);
-  // Stone archway stairs motif
+  px(ctx, 0, 0, '#C19A6B', 32, 32);
+  px(ctx, 2, 2, '#E5C99D', 28, 28);
+  // Warm stone welcome steps motif
   for (let i = 0; i < 4; i++) {
-    px(ctx, 4, 4 + i * 6, '#565375', 24, 4);
-    px(ctx, 4, 8 + i * 6, '#1E1B2B', 24, 2);
+    px(ctx, 4, 4 + i * 6, '#F3DFBE', 24, 4);
+    px(ctx, 4, 8 + i * 6, '#9E7B4F', 24, 2);
   }
   // Directional chevron pointing south
-  px(ctx, 11, 11, '#84C7FF', 10, 2);
-  px(ctx, 13, 13, '#84C7FF', 6, 2);
-  px(ctx, 15, 15, '#84C7FF', 2, 2);
+  px(ctx, 11, 11, '#38BDF8', 10, 2);
+  px(ctx, 13, 13, '#38BDF8', 6, 2);
+  px(ctx, 15, 15, '#38BDF8', 2, 2);
   return { idle0: canvas };
 }
 
 function makeWallBrick(): SpriteFrames {
-  const { canvas, ctx } = createPixelCanvas(32, 48);
-  // Top bright masonry cap (#7873A0) so wall top reads distinctly from floor
-  px(ctx, 0, 0, '#7873A0', 32, 16);
-  px(ctx, 0, 0, '#938EC0', 32, 3);
-  px(ctx, 0, 14, '#3A3654', 32, 2);
-  // Front wall brick facade (y 16..48)
-  px(ctx, 0, 16, '#423E5E', 32, 32);
-  for (let row = 0; row < 4; row++) {
-    const y = 16 + row * 8;
-    px(ctx, 0, y + 7, '#252238', 32, 1);
+  const { canvas, ctx } = createPixelCanvas(32, 32);
+  // Top grassy-sandstone cap (y 0..12) matching Kairosoft cutaway walls
+  px(ctx, 0, 0, '#96D17B', 32, 11);
+  px(ctx, 0, 0, '#B5E89B', 32, 3);
+  px(ctx, 5, 4, '#79B662', 5, 2);
+  px(ctx, 21, 5, '#FFF8D6', 2, 2);
+  px(ctx, 0, 11, '#7F5936', 32, 2);
+  // Front warm sandstone cutaway wall (y 13..32)
+  px(ctx, 0, 13, '#C19A6B', 32, 19);
+  for (let row = 0; row < 2; row++) {
+    const y = 14 + row * 9;
+    px(ctx, 0, y + 8, '#8E6740', 32, 1);
     const offset = row % 2 === 0 ? 0 : 8;
     for (let x = offset; x < 32; x += 16) {
-      px(ctx, x, y, '#252238', 1, 8);
-      px(ctx, x + 2, y + 1, '#58537A', 12, 2);
+      px(ctx, x, y, '#8E6740', 1, 8);
+      px(ctx, x + 2, y + 1, '#DFBE92', 12, 2);
     }
   }
-  // Iron sconce bracket detail
-  px(ctx, 14, 24, '#1F1B2C', 4, 7);
-  px(ctx, 13, 25, '#6F6887', 6, 2);
   return { idle0: canvas };
 }
 
@@ -643,6 +681,8 @@ function makeHeroDurin(): SpriteFrames {
 
 export function buildAllSpriteCanvases(): Record<string, SpriteFrames> {
   return {
+    tile_grass: makeGrassTile(),
+    obj_grass_brush: makeGrassBrushIcon(),
     tile_floor_stone: makeFloorStone(),
     tile_floor_carpet: makeFloorCarpet(),
     tile_floor_swamp: makeFloorSwamp(),

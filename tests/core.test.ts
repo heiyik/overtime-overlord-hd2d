@@ -1,13 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { ROOM_MAP } from '../src/data/rooms';
+import { FLOOR_BRUSH_MAP } from '../src/data/rooms';
 import { generateWaveForDay, getThreatBudget } from '../src/data/waves';
 import {
-  applyRoomToGrid,
-  canPlaceRoom,
+  applyFloorBrush,
+  canPaintFloor,
   CORE_POS,
   createInitialGrid,
   ENTRANCE_POS,
-  rotateMatrix90,
 } from '../src/engine/grid';
 import {
   computeChestAttractionChance,
@@ -22,7 +21,7 @@ import {
   evaluateNewUnlocks,
 } from '../src/engine/saveSystem';
 
-describe('Grid & Room Stitching', () => {
+describe('Grid & Free 1x1 Floor Painting', () => {
   it('initializes 16x16 grid with BFS path from Entrance to Core', () => {
     const grid = createInitialGrid();
     expect(grid.length).toBe(16);
@@ -34,30 +33,29 @@ describe('Grid & Room Stitching', () => {
     expect(bfs.path[bfs.path.length - 1]).toEqual(CORE_POS);
   });
 
-  it('rotates rectangular room matrix cleanly through 4 steps', () => {
-    const bp = ROOM_MAP.room_kill_1x4; // 1x4
-    const r1 = rotateMatrix90(bp.cells, 1); // 4x1
-    expect(r1.length).toBe(4);
-    expect(r1[0].length).toBe(1);
-    const r4 = rotateMatrix90(bp.cells, 4);
-    expect(r4).toEqual(bp.cells);
-  });
-
-  it('validates room adjacency and rejects overlapping or out-of-bounds rooms', () => {
+  it('paints and erases 1x1 tiles while protecting Entrance, Core, Carpet, and perimeter rim', () => {
     const grid = createInitialGrid();
-    const bp = ROOM_MAP.room_cross_2x2;
-    // Adjacent to corridor at (8, 4) -> origin (9, 4)
-    expect(canPlaceRoom(grid, bp, 9, 4, 0)).toBe(true);
-    // Overlaps existing corridor at (8, 4)
-    expect(canPlaceRoom(grid, bp, 8, 4, 0)).toBe(false);
-    // Floating disconnected room at (2, 2)
-    expect(canPlaceRoom(grid, bp, 2, 2, 0)).toBe(false);
-    // Out of bounds margin
-    expect(canPlaceRoom(grid, bp, 0, 4, 0)).toBe(false);
 
-    const nextGrid = applyRoomToGrid(grid, bp, 9, 4, 0);
-    expect(nextGrid[4][9]).toBe('STONE');
-    expect(nextGrid[5][10]).toBe('STONE');
+    expect(FLOOR_BRUSH_MAP.floor_stone.initiallyUnlocked).toBe(true);
+    expect(FLOOR_BRUSH_MAP.floor_swamp.initiallyUnlocked).toBe(false);
+
+    // Paint VOID interior tile to STONE -> SWAMP -> erase back to VOID
+    expect(canPaintFloor(grid, 'floor_stone', 9, 4).ok).toBe(true);
+    const withStone = applyFloorBrush(grid, 'floor_stone', 9, 4);
+    expect(withStone[4][9]).toBe('STONE');
+    expect(canPaintFloor(withStone, 'floor_stone', 9, 4).reason).toBe('same');
+
+    const withSwamp = applyFloorBrush(withStone, 'floor_swamp', 9, 4);
+    expect(withSwamp[4][9]).toBe('SWAMP');
+
+    const erased = applyFloorBrush(withSwamp, 'floor_erase', 9, 4);
+    expect(erased[4][9]).toBe('VOID');
+
+    // Perimeter rim & special tiles remain protected
+    expect(canPaintFloor(grid, 'floor_stone', 0, 4).ok).toBe(false);
+    expect(canPaintFloor(grid, 'floor_erase', ENTRANCE_POS.x, ENTRANCE_POS.z).ok).toBe(false);
+    expect(canPaintFloor(grid, 'floor_erase', CORE_POS.x, CORE_POS.z).ok).toBe(false);
+    expect(canPaintFloor(grid, 'floor_erase', 7, 12).reason).toBe('protected');
   });
 
   it('detects blocked BFS path when sealed off', () => {
@@ -70,9 +68,10 @@ describe('Grid & Room Stitching', () => {
 
 describe('Dynamic A* & Bait Attraction', () => {
   it('routes CAUTIOUS adventurers around high-danger tiles while RECKLESS ignores danger', () => {
-    const baseGrid = createInitialGrid();
-    // Attach vertical 1x4 corridor at x=9, z=5..8 creating an alternate loop around (8,6)
-    const grid = applyRoomToGrid(baseGrid, ROOM_MAP.room_kill_1x4, 9, 5, 1);
+    let grid = createInitialGrid();
+    // Paint (9,5) and (9,8) adjacent to starter chamber (x=9,z=6..7) to form a 5-step detour
+    grid = applyFloorBrush(grid, 'floor_stone', 9, 5);
+    grid = applyFloorBrush(grid, 'floor_stone', 9, 8);
     const danger = new Map<string, number>([[keyOf(8, 6), 40]]);
 
     // Direct: (8,5)->(8,6)->(8,7)->(8,8) = base 30; Detour via x=9 = base 50
@@ -112,10 +111,12 @@ describe('Wave Generator & Save System', () => {
     expect(sylvie.traits).toContain('MIMIC_HUNTER');
   });
 
-  it('round-trips SaveData via Base64 and evaluates unlocks', () => {
+  it('round-trips SaveData via Base64 and evaluates unlocks including hidden Swamp brush', () => {
     const save = createDefaultSaveData();
     save.stats.rotationsCount = 15;
+    save.stats.floorsModified = 12;
     const unlocked = evaluateNewUnlocks(save, { dayCleared: 6, noCoreDamage: true });
+    expect(unlocked).toContain('unlock_swamp');
     expect(unlocked).toContain('unlock_gargoyle');
     expect(unlocked).toContain('unlock_gravity');
 
@@ -123,6 +124,7 @@ describe('Wave Generator & Save System', () => {
     const decoded = decodeSavePayload(b64);
     expect(decoded).not.toBeNull();
     expect(decoded!.stats.rotationsCount).toBe(15);
-    expect(decoded!.unlockedIds).toContain('unlock_gargoyle');
+    expect(decoded!.stats.floorsModified).toBe(12);
+    expect(decoded!.unlockedIds).toContain('unlock_swamp');
   });
 });

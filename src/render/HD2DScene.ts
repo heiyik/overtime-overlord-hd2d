@@ -6,18 +6,17 @@ import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { FrameVariant, spriteAtlas } from '../assets/spriteAtlas';
 import { CHEST_MAP } from '../data/chests';
 import { MONSTER_MAP } from '../data/monsters';
-import { ROOM_MAP } from '../data/rooms';
+import { FLOOR_BRUSH_MAP } from '../data/rooms';
 import { TRAP_MAP } from '../data/traps';
 import { Direction, GridPos, PlacedTrap } from '../data/types';
 import {
+  canPaintFloor,
   canPlaceChest,
   canPlaceMonster,
-  canPlaceRoom,
   canPlaceTrap,
   computeWallTiles,
   CORE_POS,
   DIR_VECTORS,
-  getRoomWorldCells,
   GRID_SIZE,
   inBounds,
   isWalkable,
@@ -51,7 +50,6 @@ export interface ProjectedOverlay {
     text: string;
     color: string;
   }>;
-  mobileAnchor: { x: number; y: number } | null;
 }
 
 interface TorchRecord {
@@ -87,35 +85,44 @@ export class HD2DScene {
   private dirLight: THREE.DirectionalLight;
 
   private torches: TorchRecord[] = [];
-  private wallGeo = new THREE.BoxGeometry(1, 1.25, 1);
+  private wallTrapBillboards: THREE.Mesh[] = [];
+  private wallGeo = new THREE.BoxGeometry(1, 0.35, 1);
   private tileGeo = new THREE.PlaneGeometry(1, 1);
-  private trapPlaneGeo = new THREE.PlaneGeometry(0.92, 0.92);
-  private billboardGeo = new THREE.PlaneGeometry(0.92, 0.92);
-  private coreGeo = new THREE.PlaneGeometry(1.45, 1.45);
-  private sealGeo = new THREE.BoxGeometry(0.85, 0.9, 0.28);
+  private trapPlaneGeo = new THREE.PlaneGeometry(0.88, 0.88);
+  private billboardGeo = new THREE.PlaneGeometry(0.7, 0.7);
+  private coreGeo = new THREE.PlaneGeometry(1.05, 1.05);
+  private sealGeo = new THREE.BoxGeometry(0.76, 0.42, 0.24);
 
   private dynamicMeshPool = new Map<string, THREE.Mesh>();
   private sealMeshes = new Map<string, THREE.Mesh>();
   private projectileMeshes = new Map<string, THREE.Mesh>();
-  private projGeo = new THREE.SphereGeometry(0.11, 8, 8);
+  private projGeo = new THREE.SphereGeometry(0.1, 8, 8);
+  private tileBounceTimers = new Map<string, number>();
+  private lastSeenPlacedSeq = 0;
 
-  // Camera & Input state
-  private targetX = 8;
-  private targetZ = 8;
-  private zoom = 1.05;
-  private readonly pitchRad = (48 * Math.PI) / 180;
-  private readonly baseDist = 14.5;
+  // 4-Way Isometric Camera & Input state
+  private targetX = 7.5;
+  private targetZ = 7.5;
+  private zoom = 1.0;
+  private readonly pitchRad = (43 * Math.PI) / 180;
+  private baseDist = 21.5;
+  private currentYaw = Math.PI / 4;
 
   private keysHeld = new Set<string>();
   private hoverTile: GridPos | null = null;
   private isRightDragging = false;
   private didRightDrag = false;
+  private isLeftPainting = false;
+  private lastPaintedKey = '';
   private dragStart = { x: 0, y: 0 };
 
   // Touch state
-  private touchMode: 'none' | 'pan' | 'pinch' | 'place' = 'none';
+  private touchMode: 'none' | 'pan' | 'pinch' | 'paint' | 'tap_or_pan' = 'none';
+  private touchStartPos = { x: 0, y: 0 };
   private lastTouchPos = { x: 0, y: 0 };
+  private touchMoved = false;
   private lastPinchDist = 0;
+  private lastPinchMid = { x: 0, y: 0 };
   private lastTouchTimestamp = 0;
 
   private raycaster = new THREE.Raycaster();
@@ -143,12 +150,11 @@ export class HD2DScene {
 
     const width = Math.max(320, container.clientWidth);
     const height = Math.max(240, container.clientHeight);
+    const aspect = width / height;
 
-    // Portrait mobile framing: pull back slightly so side room margins are immediately visible
-    if (width / height < 0.8) {
-      this.zoom = 0.84;
-      this.targetZ = 8.4;
-    }
+    // Portrait mobile framing: zoom out so 8-10 tiles wide x 10-12 tiles deep show smoothly
+    this.baseDist = aspect < 0.85 ? 32.5 : 21.5;
+    this.currentYaw = Math.PI / 4 + useGameStore.getState().cameraAngleIndex * (Math.PI / 2);
 
     this.renderer = new THREE.WebGLRenderer({
       antialias: false,
@@ -162,43 +168,51 @@ export class HD2DScene {
     container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color('#120F1E');
-    this.scene.fog = new THREE.FogExp2('#161324', 0.021);
+    this.scene.background = new THREE.Color('#9BD4E8');
+    this.scene.fog = null;
 
-    this.camera = new THREE.PerspectiveCamera(32, width / height, 0.1, 100);
+    this.camera = new THREE.PerspectiveCamera(35, aspect, 0.1, 140);
     this.updateCameraTransform();
 
-    // Base cold indigo ambient + hemisphere sky fill + front-top directional light so sprites aren't backlit
-    this.ambientLight = new THREE.AmbientLight('#3B365C', 0.72);
+    // Bright sunny Kairosoft ambient + cheerful sky/grass hemisphere + soft sunlight
+    this.ambientLight = new THREE.AmbientLight('#FFF4E0', 1.35);
     this.scene.add(this.ambientLight);
 
-    this.hemiLight = new THREE.HemisphereLight('#A8A2E0', '#1E1A30', 0.68);
+    this.hemiLight = new THREE.HemisphereLight('#FFFDF5', '#8AC978', 0.45);
     this.scene.add(this.hemiLight);
 
-    this.dirLight = new THREE.DirectionalLight('#DDD8FF', 1.15);
-    this.dirLight.position.set(12, 19, 17);
+    this.dirLight = new THREE.DirectionalLight('#FFF6E2', 0.95);
+    this.dirLight.position.set(15, 24, 19);
     this.dirLight.castShadow = true;
     this.dirLight.shadow.mapSize.set(1024, 1024);
-    this.dirLight.shadow.camera.left = -12;
-    this.dirLight.shadow.camera.right = 12;
-    this.dirLight.shadow.camera.top = 12;
-    this.dirLight.shadow.camera.bottom = -12;
+    this.dirLight.shadow.camera.left = -13;
+    this.dirLight.shadow.camera.right = 13;
+    this.dirLight.shadow.camera.top = 13;
+    this.dirLight.shadow.camera.bottom = -13;
     this.dirLight.shadow.camera.near = 2;
-    this.dirLight.shadow.camera.far = 42;
-    this.dirLight.target.position.set(8, 0, 8);
+    this.dirLight.shadow.camera.far = 60;
+    this.dirLight.target.position.set(7.5, 0, 7.5);
     this.scene.add(this.dirLight);
     this.scene.add(this.dirLight.target);
 
-    // Subtle dark abyss floor below 16x16 grid
-    const abyssMat = new THREE.MeshStandardMaterial({
-      color: '#0B0914',
+    // Floating fairy-tale sky island base (grass rim + earthen soil block)
+    const grassRimMat = new THREE.MeshStandardMaterial({
+      color: '#73B662',
+      roughness: 0.95,
+    });
+    const grassRim = new THREE.Mesh(new THREE.BoxGeometry(16.6, 0.18, 16.6), grassRimMat);
+    grassRim.position.set(7.5, -0.11, 7.5);
+    grassRim.receiveShadow = true;
+    this.scene.add(grassRim);
+
+    const soilSlabMat = new THREE.MeshStandardMaterial({
+      color: '#8F6242',
       roughness: 1.0,
     });
-    const abyss = new THREE.Mesh(new THREE.PlaneGeometry(48, 48), abyssMat);
-    abyss.rotation.x = -Math.PI / 2;
-    abyss.position.set(8, -0.06, 8);
-    abyss.receiveShadow = true;
-    this.scene.add(abyss);
+    const soilSlab = new THREE.Mesh(new THREE.BoxGeometry(16.3, 1.35, 16.3), soilSlabMat);
+    soilSlab.position.set(7.5, -0.875, 7.5);
+    soilSlab.receiveShadow = true;
+    this.scene.add(soilSlab);
 
     this.scene.add(
       this.dungeonGroup,
@@ -209,7 +223,7 @@ export class HD2DScene {
       this.torchGroup,
     );
 
-    // Setup Postprocessing Tilt-Shift
+    // Setup Postprocessing Tilt-Shift (optional, disabled by default)
     try {
       this.composer = new EffectComposer(this.renderer);
       this.composer.addPass(new RenderPass(this.scene, this.camera));
@@ -233,17 +247,38 @@ export class HD2DScene {
   private updateCameraTransform(): void {
     const dist = this.baseDist / this.zoom;
     const y = Math.sin(this.pitchRad) * dist;
-    const zOffset = Math.cos(this.pitchRad) * dist;
-    this.camera.position.set(this.targetX, y, this.targetZ + zOffset);
-    this.camera.lookAt(this.targetX, 0.25, this.targetZ);
+    const horiz = Math.cos(this.pitchRad) * dist;
+    const camX = this.targetX + Math.sin(this.currentYaw) * horiz;
+    const camZ = this.targetZ + Math.cos(this.currentYaw) * horiz;
+    this.camera.position.set(camX, y, camZ);
+    this.camera.lookAt(this.targetX, 0.15, this.targetZ);
+  }
+
+  private panCamera(screenRightDelta: number, screenUpDelta: number): void {
+    const cosY = Math.cos(this.currentYaw);
+    const sinY = Math.sin(this.currentYaw);
+    this.targetX = THREE.MathUtils.clamp(
+      this.targetX + screenRightDelta * cosY - screenUpDelta * sinY,
+      1,
+      14,
+    );
+    this.targetZ = THREE.MathUtils.clamp(
+      this.targetZ - screenRightDelta * sinY - screenUpDelta * cosY,
+      1,
+      14,
+    );
+    this.updateCameraTransform();
   }
 
   private handleResize(): void {
     if (this.destroyed) return;
     const width = Math.max(320, this.container.clientWidth);
     const height = Math.max(240, this.container.clientHeight);
-    this.camera.aspect = width / height;
+    const aspect = width / height;
+    this.baseDist = aspect < 0.85 ? 32.5 : 21.5;
+    this.camera.aspect = aspect;
     this.camera.updateProjectionMatrix();
+    this.updateCameraTransform();
     this.renderer.setSize(width, height);
     if (this.composer) {
       this.composer.setSize(width, height);
@@ -253,7 +288,7 @@ export class HD2DScene {
     }
   }
 
-  private screenToTile(clientX: number, clientY: number, offsetTilesNorth = 0): GridPos | null {
+  private screenToTile(clientX: number, clientY: number): GridPos | null {
     const rect = this.renderer.domElement.getBoundingClientRect();
     if (rect.width === 0 || rect.height === 0) return null;
     const ndcX = ((clientX - rect.left) / rect.width) * 2 - 1;
@@ -261,23 +296,39 @@ export class HD2DScene {
     this.raycaster.setFromCamera(new THREE.Vector2(ndcX, ndcY), this.camera);
     if (this.raycaster.ray.intersectPlane(this.groundPlane, this.rayHit)) {
       const gx = Math.round(this.rayHit.x);
-      const gz = Math.round(this.rayHit.z - offsetTilesNorth);
+      const gz = Math.round(this.rayHit.z);
       if (inBounds(gx, gz)) return { x: gx, z: gz };
     }
     return null;
+  }
+
+  private isContinuousSelection(): boolean {
+    const sel = useGameStore.getState().selection;
+    if (!sel) return false;
+    if (sel.category === 'floor') return true;
+    if (sel.category === 'trap') {
+      return Boolean(TRAP_MAP[sel.id]?.continuous);
+    }
+    return false;
   }
 
   private onKeyDown = (e: KeyboardEvent) => {
     const tag = (e.target as HTMLElement | null)?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA') return;
 
-    this.keysHeld.add(e.key.toLowerCase());
+    const lower = e.key.toLowerCase();
+    this.keysHeld.add(lower);
     const store = useGameStore.getState();
 
-    if (e.key === 'r' || e.key === 'R') {
+    if (lower === 'q') {
+      store.rotateCamera(-1);
+    } else if (lower === 'e') {
+      store.rotateCamera(1);
+    } else if (lower === 'r') {
       if (store.phase === 'BUILD_PHASE') store.rotateSelection();
     } else if (e.key === 'Escape') {
       store.setSelection(null);
+      store.clearInspectedUnit();
     } else if (e.key === ' ') {
       if (store.phase === 'INVASION_PHASE') {
         e.preventDefault();
@@ -295,7 +346,6 @@ export class HD2DScene {
   };
 
   private onPointerDown = (e: MouseEvent) => {
-    // Ignore synthetic mousedown events emitted right after mobile touch
     if (performance.now() - this.lastTouchTimestamp < 600) {
       return;
     }
@@ -308,7 +358,12 @@ export class HD2DScene {
     if (e.button === 0) {
       const tile = this.screenToTile(e.clientX, e.clientY);
       if (tile) {
-        useGameStore.getState().handleTileClick(tile.x, tile.z);
+        const store = useGameStore.getState();
+        store.handleTileClick(tile.x, tile.z);
+        if (store.phase === 'BUILD_PHASE' && this.isContinuousSelection()) {
+          this.isLeftPainting = true;
+          this.lastPaintedKey = `${tile.x},${tile.z}`;
+        }
       }
     }
   };
@@ -320,68 +375,86 @@ export class HD2DScene {
       if (Math.hypot(rawDx, rawDy) > 3) {
         this.didRightDrag = true;
       }
-      const dx = (rawDx * 0.022) / this.zoom;
-      const dy = (rawDy * 0.026) / this.zoom;
+      const dx = (rawDx * 0.026) / this.zoom;
+      const dy = (rawDy * 0.028) / this.zoom;
       this.dragStart = { x: e.clientX, y: e.clientY };
-      this.targetX = THREE.MathUtils.clamp(this.targetX - dx, 2, 14);
-      this.targetZ = THREE.MathUtils.clamp(this.targetZ - dy, 1, 14);
-      this.updateCameraTransform();
+      this.panCamera(-dx, dy);
       return;
     }
     this.hoverTile = this.screenToTile(e.clientX, e.clientY);
+    if (this.isLeftPainting && this.hoverTile) {
+      const key = `${this.hoverTile.x},${this.hoverTile.z}`;
+      if (key !== this.lastPaintedKey) {
+        this.lastPaintedKey = key;
+        const store = useGameStore.getState();
+        if (store.phase === 'BUILD_PHASE' && this.isContinuousSelection()) {
+          store.handleTileClick(this.hoverTile.x, this.hoverTile.z, { isDragPaint: true });
+        }
+      }
+    }
   };
 
   private onPointerUp = () => {
     this.isRightDragging = false;
+    this.isLeftPainting = false;
+    this.lastPaintedKey = '';
   };
 
   private onContextMenu = (e: MouseEvent) => {
     e.preventDefault();
     if (!this.didRightDrag) {
-      useGameStore.getState().setSelection(null);
+      const store = useGameStore.getState();
+      store.setSelection(null);
+      store.clearInspectedUnit();
     }
     this.didRightDrag = false;
   };
 
   private onWheel = (e: WheelEvent) => {
     e.preventDefault();
-    const delta = -Math.sign(e.deltaY) * 0.1;
-    this.zoom = THREE.MathUtils.clamp(this.zoom + delta, 0.7, 1.6);
+    const delta = -Math.sign(e.deltaY) * 0.12;
+    this.zoom = THREE.MathUtils.clamp(this.zoom + delta, 0.65, 2.2);
     this.updateCameraTransform();
   };
 
   private onTouchStart = (e: TouchEvent) => {
     this.lastTouchTimestamp = performance.now();
     if (e.touches.length === 2) {
+      e.preventDefault();
       this.touchMode = 'pinch';
       this.lastPinchDist = Math.hypot(
         e.touches[0].clientX - e.touches[1].clientX,
         e.touches[0].clientY - e.touches[1].clientY,
       );
+      this.lastPinchMid = {
+        x: (e.touches[0].clientX + e.touches[1].clientX) / 2,
+        y: (e.touches[0].clientY + e.touches[1].clientY) / 2,
+      };
       return;
     }
     if (e.touches.length === 1) {
       const t = e.touches[0];
+      this.touchStartPos = { x: t.clientX, y: t.clientY };
       this.lastTouchPos = { x: t.clientX, y: t.clientY };
+      this.touchMoved = false;
+      this.lastPaintedKey = '';
       const store = useGameStore.getState();
 
-      if (
-        store.phase === 'BUILD_PHASE' &&
-        store.selection &&
-        store.selection.category !== 'tool'
-      ) {
+      if (store.phase === 'BUILD_PHASE' && store.selection) {
         e.preventDefault();
-        this.touchMode = 'place';
-        // Offset 1.2 tiles north so finger doesn't occlude placement (Spec 05)
-        const tile = this.screenToTile(t.clientX, t.clientY, 1.2);
-        if (tile) {
-          this.hoverTile = tile;
-          store.setMobilePending({
-            x: tile.x,
-            z: tile.z,
-            selection: store.selection,
-            rotation: store.rotation,
-          });
+        const tile = this.screenToTile(t.clientX, t.clientY);
+        if (this.isContinuousSelection()) {
+          this.touchMode = 'paint';
+          if (tile) {
+            this.hoverTile = tile;
+            this.lastPaintedKey = `${tile.x},${tile.z}`;
+            store.handleTileClick(tile.x, tile.z);
+          }
+        } else {
+          this.touchMode = 'tap_or_pan';
+          if (tile) {
+            this.hoverTile = tile;
+          }
         }
       } else {
         this.touchMode = 'pan';
@@ -397,37 +470,56 @@ export class HD2DScene {
         e.touches[0].clientX - e.touches[1].clientX,
         e.touches[0].clientY - e.touches[1].clientY,
       );
-      const delta = (dist - this.lastPinchDist) * 0.004;
+      const midX = (e.touches[0].clientX + e.touches[1].clientX) / 2;
+      const midY = (e.touches[0].clientY + e.touches[1].clientY) / 2;
+      const zoomDelta = (dist - this.lastPinchDist) * 0.0045;
+      this.zoom = THREE.MathUtils.clamp(this.zoom + zoomDelta, 0.65, 2.2);
+
+      const dx = ((midX - this.lastPinchMid.x) * 0.028) / this.zoom;
+      const dy = ((midY - this.lastPinchMid.y) * 0.03) / this.zoom;
       this.lastPinchDist = dist;
-      this.zoom = THREE.MathUtils.clamp(this.zoom + delta, 0.7, 1.6);
-      this.updateCameraTransform();
+      this.lastPinchMid = { x: midX, y: midY };
+      this.panCamera(-dx, dy);
       return;
     }
 
     if (e.touches.length === 1) {
       const t = e.touches[0];
-      if (this.touchMode === 'place') {
+      if (Math.hypot(t.clientX - this.touchStartPos.x, t.clientY - this.touchStartPos.y) > 9) {
+        this.touchMoved = true;
+      }
+
+      if (this.touchMode === 'paint') {
         e.preventDefault();
-        const store = useGameStore.getState();
-        if (store.selection && store.selection.category !== 'tool') {
-          const tile = this.screenToTile(t.clientX, t.clientY, 1.2);
-          if (tile) {
-            this.hoverTile = tile;
-            store.setMobilePending({
-              x: tile.x,
-              z: tile.z,
-              selection: store.selection,
-              rotation: store.rotation,
-            });
+        const tile = this.screenToTile(t.clientX, t.clientY);
+        if (tile) {
+          this.hoverTile = tile;
+          const key = `${tile.x},${tile.z}`;
+          if (key !== this.lastPaintedKey) {
+            this.lastPaintedKey = key;
+            const store = useGameStore.getState();
+            if (store.phase === 'BUILD_PHASE' && this.isContinuousSelection()) {
+              store.handleTileClick(tile.x, tile.z, { isDragPaint: true });
+            }
           }
         }
+      } else if (this.touchMode === 'tap_or_pan') {
+        e.preventDefault();
+        if (this.touchMoved) {
+          const dx = ((t.clientX - this.lastTouchPos.x) * 0.028) / this.zoom;
+          const dy = ((t.clientY - this.lastTouchPos.y) * 0.03) / this.zoom;
+          this.lastTouchPos = { x: t.clientX, y: t.clientY };
+          this.panCamera(-dx, dy);
+        } else {
+          const tile = this.screenToTile(t.clientX, t.clientY);
+          if (tile) this.hoverTile = tile;
+        }
       } else if (this.touchMode === 'pan') {
-        const dx = (t.clientX - this.lastTouchPos.x) * 0.025 / this.zoom;
-        const dy = (t.clientY - this.lastTouchPos.y) * 0.028 / this.zoom;
+        e.preventDefault();
+        const dx = ((t.clientX - this.lastTouchPos.x) * 0.028) / this.zoom;
+        const dy = ((t.clientY - this.lastTouchPos.y) * 0.03) / this.zoom;
         this.lastTouchPos = { x: t.clientX, y: t.clientY };
-        this.targetX = THREE.MathUtils.clamp(this.targetX - dx, 2, 14);
-        this.targetZ = THREE.MathUtils.clamp(this.targetZ - dy, 1, 14);
-        this.updateCameraTransform();
+        this.panCamera(-dx, dy);
       }
     }
   };
@@ -435,17 +527,15 @@ export class HD2DScene {
   private onTouchEnd = (e: TouchEvent) => {
     this.lastTouchTimestamp = performance.now();
     if (e.touches.length === 0) {
-      if (this.touchMode === 'pan') {
-        const store = useGameStore.getState();
-        if (store.phase === 'INVASION_PHASE' && store.selection?.category === 'skill') {
-          const tile = this.screenToTile(this.lastTouchPos.x, this.lastTouchPos.y);
-          if (tile) store.handleTileClick(tile.x, tile.z);
-        } else if (store.phase === 'BUILD_PHASE' && store.selection?.category === 'tool') {
-          const tile = this.screenToTile(this.lastTouchPos.x, this.lastTouchPos.y);
-          if (tile) store.handleTileClick(tile.x, tile.z);
+      if (!this.touchMoved && (this.touchMode === 'pan' || this.touchMode === 'tap_or_pan')) {
+        const tile = this.screenToTile(this.lastTouchPos.x, this.lastTouchPos.y);
+        if (tile) {
+          useGameStore.getState().handleTileClick(tile.x, tile.z);
         }
       }
       this.touchMode = 'none';
+      this.lastPaintedKey = '';
+      this.touchMoved = false;
     }
   };
 
@@ -493,10 +583,14 @@ export class HD2DScene {
     this.clearGroup(this.torchGroup);
     this.torches = [];
 
+    const grassMat = new THREE.MeshStandardMaterial({
+      map: spriteAtlas.getTexture('tile_grass'),
+      roughness: 0.95,
+    });
     const stoneMat = new THREE.MeshStandardMaterial({
       map: spriteAtlas.getTexture('tile_floor_stone'),
-      roughness: 0.9,
-      metalness: 0.05,
+      roughness: 0.88,
+      metalness: 0.02,
     });
     const carpetMat = new THREE.MeshStandardMaterial({
       map: spriteAtlas.getTexture('tile_floor_carpet'),
@@ -504,7 +598,7 @@ export class HD2DScene {
     });
     const swampMat = new THREE.MeshStandardMaterial({
       map: spriteAtlas.getTexture('tile_floor_swamp'),
-      roughness: 0.55,
+      roughness: 0.5,
     });
     const entranceMat = new THREE.MeshStandardMaterial({
       map: spriteAtlas.getTexture('tile_floor_entrance'),
@@ -512,14 +606,21 @@ export class HD2DScene {
     });
     const wallMat = new THREE.MeshStandardMaterial({
       map: spriteAtlas.getTexture('tile_wall_brick'),
-      roughness: 0.9,
+      roughness: 0.88,
     });
 
     const gridLinePoints: number[] = [];
     for (let z = 0; z < GRID_SIZE; z++) {
       for (let x = 0; x < GRID_SIZE; x++) {
         const cell = grid[z][x];
-        if (cell === 'VOID') continue;
+        if (cell === 'VOID') {
+          const grassMesh = new THREE.Mesh(this.tileGeo, grassMat);
+          grassMesh.rotation.x = -Math.PI / 2;
+          grassMesh.position.set(x, -0.012, z);
+          grassMesh.receiveShadow = true;
+          this.dungeonGroup.add(grassMesh);
+          continue;
+        }
         const mat =
           cell === 'CARPET' || cell === 'CORE'
             ? carpetMat
@@ -534,16 +635,16 @@ export class HD2DScene {
         mesh.receiveShadow = true;
         this.dungeonGroup.add(mesh);
 
-        // Crisp subtle grid lines around walkable tiles
+        // Crisp subtle grid lines around walkable corridor tiles
         const x0 = x - 0.5;
         const x1 = x + 0.5;
         const z0 = z - 0.5;
         const z1 = z + 0.5;
         gridLinePoints.push(
-          x0, 0.014, z0, x1, 0.014, z0,
-          x1, 0.014, z0, x1, 0.014, z1,
-          x1, 0.014, z1, x0, 0.014, z1,
-          x0, 0.014, z1, x0, 0.014, z0,
+          x0, 0.012, z0, x1, 0.012, z0,
+          x1, 0.012, z0, x1, 0.012, z1,
+          x1, 0.012, z1, x0, 0.012, z1,
+          x0, 0.012, z1, x0, 0.012, z0,
         );
       }
     }
@@ -555,9 +656,9 @@ export class HD2DScene {
         new THREE.Float32BufferAttribute(gridLinePoints, 3),
       );
       const gridMat = new THREE.LineBasicMaterial({
-        color: '#A7A1DF',
+        color: '#FFF6E0',
         transparent: true,
-        opacity: 0.18,
+        opacity: 0.28,
       });
       this.dungeonGroup.add(new THREE.LineSegments(gridGeo, gridMat));
     }
@@ -565,20 +666,20 @@ export class HD2DScene {
     const walls = computeWallTiles(grid);
     const torchCandidates: Array<{ x: number; z: number; nx: number; nz: number }> = [];
     const faceOrder: Array<[number, number]> = [
-      [0, 1], // South (+Z, facing camera)
-      [1, 0], // East (+X)
-      [-1, 0], // West (-X)
-      [0, -1], // North (-Z)
+      [0, 1],
+      [1, 0],
+      [-1, 0],
+      [0, -1],
     ];
 
     for (const w of walls) {
       const mesh = new THREE.Mesh(this.wallGeo, wallMat);
-      mesh.position.set(w.x, 0.625, w.z);
+      mesh.position.set(w.x, 0.175, w.z);
       mesh.castShadow = true;
       mesh.receiveShadow = true;
       this.dungeonGroup.add(mesh);
 
-      if ((w.x + w.z * 2) % 4 === 0) {
+      if ((w.x + w.z * 2) % 5 === 0) {
         for (const [fx, fz] of faceOrder) {
           const cx = w.x + fx;
           const cz = w.z + fz;
@@ -590,16 +691,16 @@ export class HD2DScene {
       }
     }
 
-    // Cap flickering torch lights at 10 for smooth WebGL shader compilation + 60fps
-    const maxTorches = 10;
+    // Mini accent torches on cutaway walls (capped at 8)
+    const maxTorches = 8;
     const stride = Math.max(1, Math.floor(torchCandidates.length / maxTorches));
     let torchCount = 0;
     for (let i = 0; i < torchCandidates.length && torchCount < maxTorches; i += stride) {
       const pos = torchCandidates[i];
-      const lightX = pos.x + pos.nx * 0.45;
-      const lightZ = pos.z + pos.nz * 0.45;
-      const light = new THREE.PointLight('#FFAA4C', 3.4, 6.8, 1.5);
-      light.position.set(lightX, 1.05, lightZ);
+      const lightX = pos.x + pos.nx * 0.42;
+      const lightZ = pos.z + pos.nz * 0.42;
+      const light = new THREE.PointLight('#FFBA66', 1.15, 4.8, 1.5);
+      light.position.set(lightX, 0.62, lightZ);
       this.torchGroup.add(light);
 
       const tMat = new THREE.MeshBasicMaterial({
@@ -607,8 +708,8 @@ export class HD2DScene {
         transparent: true,
         alphaTest: 0.5,
       });
-      const tMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.48, 0.72), tMat);
-      tMesh.position.set(pos.x + pos.nx * 0.56, 0.88, pos.z + pos.nz * 0.56);
+      const tMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.32, 0.48), tMat);
+      tMesh.position.set(pos.x + pos.nx * 0.48, 0.46, pos.z + pos.nz * 0.48);
       this.torchGroup.add(tMesh);
 
       this.torches.push({
@@ -621,25 +722,25 @@ export class HD2DScene {
       torchCount++;
     }
 
-    // Demon Core 64x64 Crystal & Purple Point Light
+    // Demon Core miniature Crystal
     const coreMat = new THREE.MeshStandardMaterial({
       map: spriteAtlas.getTexture('obj_demon_core', 'idle0'),
       transparent: true,
       alphaTest: 0.5,
-      roughness: 0.4,
-      emissive: new THREE.Color('#4A1575'),
-      emissiveIntensity: 0.35,
+      roughness: 0.45,
+      emissive: new THREE.Color('#7B2CBF'),
+      emissiveIntensity: 0.25,
     });
     this.coreMesh = new THREE.Mesh(this.coreGeo, coreMat);
-    this.coreMesh.position.set(CORE_POS.x, 0.78, CORE_POS.z);
+    this.coreMesh.position.set(CORE_POS.x, 0.56, CORE_POS.z);
     this.coreMesh.castShadow = true;
     this.dungeonGroup.add(this.coreMesh);
 
-    this.coreLight = new THREE.PointLight('#9D4EDD', 3.0, 5.5, 2);
-    this.coreLight.position.set(CORE_POS.x, 1.35, CORE_POS.z);
+    this.coreLight = new THREE.PointLight('#C77DFF', 1.3, 4.5, 2);
+    this.coreLight.position.set(CORE_POS.x, 1.0, CORE_POS.z);
     this.dungeonGroup.add(this.coreLight);
 
-    // Overlord sitting near Demon Core throne
+    // Chibi Overlord sitting near Demon Core throne
     const overlordMat = new THREE.MeshStandardMaterial({
       map: spriteAtlas.getTexture('obj_overlord', 'idle0'),
       transparent: true,
@@ -647,7 +748,7 @@ export class HD2DScene {
       roughness: 0.7,
     });
     this.overlordMesh = new THREE.Mesh(this.billboardGeo, overlordMat);
-    this.overlordMesh.position.set(CORE_POS.x - 0.85, 0.46, CORE_POS.z + 0.35);
+    this.overlordMesh.position.set(CORE_POS.x - 0.72, 0.34, CORE_POS.z + 0.28);
     this.overlordMesh.castShadow = true;
     this.dungeonGroup.add(this.overlordMesh);
   }
@@ -663,6 +764,7 @@ export class HD2DScene {
     this.lastTrapsSignature = sig;
 
     this.clearGroup(this.trapGroup);
+    this.wallTrapBillboards = [];
     for (const tr of traps) {
       const def = TRAP_MAP[tr.defId];
       const variant: FrameVariant = tr.activeAnimTimer > 0 ? 'active' : 'idle0';
@@ -675,7 +777,6 @@ export class HD2DScene {
       });
 
       if (def.placement === 'floor') {
-        // Spec 05: floor traps lie flat at Y = 0.02
         const mesh = new THREE.Mesh(this.trapPlaneGeo, mat);
         mesh.rotation.x = -Math.PI / 2;
         mesh.rotation.z = -tr.dir * (Math.PI / 2);
@@ -683,12 +784,12 @@ export class HD2DScene {
         mesh.receiveShadow = true;
         this.trapGroup.add(mesh);
       } else {
-        // Wall-mounted nozzle facing corridor
         const backVec = DIR_VECTORS[((tr.dir + 2) % 4) as Direction];
-        const mesh = new THREE.Mesh(new THREE.PlaneGeometry(0.75, 0.75), mat);
-        mesh.position.set(tr.x + backVec.x * 0.44, 0.48, tr.z + backVec.z * 0.44);
+        const mesh = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.5), mat);
+        mesh.position.set(tr.x + backVec.x * 0.4, 0.28, tr.z + backVec.z * 0.4);
         mesh.castShadow = true;
         this.trapGroup.add(mesh);
+        this.wallTrapBillboards.push(mesh);
 
         if (tr.defId === 'TRAP_FLAME_VENT' && tr.activeAnimTimer > 0) {
           const fVec = DIR_VECTORS[tr.dir];
@@ -698,10 +799,10 @@ export class HD2DScene {
             alphaTest: 0.4,
             side: THREE.DoubleSide,
           });
-          const jet = new THREE.Mesh(new THREE.PlaneGeometry(0.8, 2.2), fMat);
+          const jet = new THREE.Mesh(new THREE.PlaneGeometry(0.7, 2.0), fMat);
           jet.rotation.x = -Math.PI / 2;
           jet.rotation.z = -tr.dir * (Math.PI / 2);
-          jet.position.set(tr.x + fVec.x * 1.0, 0.25, tr.z + fVec.z * 1.0);
+          jet.position.set(tr.x + fVec.x * 0.95, 0.22, tr.z + fVec.z * 0.95);
           this.trapGroup.add(jet);
         }
       }
@@ -721,25 +822,30 @@ export class HD2DScene {
     const points = state.bfsPath.map((p) => new THREE.Vector3(p.x, 0.05, p.z));
     const geo = new THREE.BufferGeometry().setFromPoints(points);
     const mat = new THREE.LineDashedMaterial({
-      color: '#7CE8FF',
+      color: '#38BDF8',
       dashSize: 0.3,
       gapSize: 0.2,
       transparent: true,
-      opacity: 0.55,
+      opacity: 0.78,
     });
     const line = new THREE.Line(geo, mat);
     line.computeLineDistances();
     this.pathGroup.add(line);
   }
 
-  private addPreviewCell(x: number, z: number, valid: boolean, isPending: boolean): void {
-    const fillColor = valid ? '#22C55E' : '#EF4444';
-    const edgeColor = valid ? '#86EFAC' : '#FCA5A5';
+  private addPreviewCell(
+    x: number,
+    z: number,
+    valid: boolean,
+    customColors?: { fill: string; edge: string },
+  ): void {
+    const fillColor = customColors?.fill ?? (valid ? '#22C55E' : '#EF4444');
+    const edgeColor = customColors?.edge ?? (valid ? '#86EFAC' : '#FCA5A5');
 
     const mat = new THREE.MeshBasicMaterial({
       color: fillColor,
       transparent: true,
-      opacity: isPending ? 0.48 : 0.4,
+      opacity: 0.42,
       side: THREE.DoubleSide,
     });
     const quad = new THREE.Mesh(new THREE.PlaneGeometry(0.92, 0.92), mat);
@@ -758,7 +864,7 @@ export class HD2DScene {
       color: edgeColor,
       depthTest: false,
       transparent: true,
-      opacity: 0.95,
+      opacity: 0.96,
     });
     const border = new THREE.LineLoop(borderGeo, borderMat);
     border.renderOrder = 12;
@@ -767,41 +873,44 @@ export class HD2DScene {
 
   private syncPreview(): void {
     const state = useGameStore.getState();
-    const pending = state.mobilePending;
-    const tile = pending ? { x: pending.x, z: pending.z } : this.hoverTile;
-    const sel = pending ? pending.selection : state.selection;
-    const rot = pending ? pending.rotation : state.rotation;
-    const isPending = Boolean(pending);
+    const tile = this.hoverTile;
+    const sel = state.selection;
+    const rot = state.rotation;
+    const inspected = state.inspectedUnit;
 
-    const show =
+    const showPlacement =
       (state.phase === 'BUILD_PHASE' ||
         (state.phase === 'INVASION_PHASE' && sel?.category === 'skill')) &&
       tile !== null &&
       sel !== null;
+    const showInspectRing = state.phase === 'BUILD_PHASE' && inspected !== null;
 
-    const sig = show
-      ? `${state.phase}:${tile!.x},${tile!.z}:${sel!.category}:${sel!.id}:${rot}:${isPending}:${state.moveSelection?.uid ?? ''}:${state.traps.length}:${state.monsters.length}:${state.chests.length}:${state.bfsPath.length}`
-      : 'none';
+    const sig =
+      showPlacement || showInspectRing
+        ? `${state.phase}:${tile?.x ?? -1},${tile?.z ?? -1}:${sel?.category ?? ''}:${sel?.id ?? ''}:${rot}:${state.moveSelection?.uid ?? ''}:${inspected?.uid ?? ''},${inspected?.x ?? -1},${inspected?.z ?? -1}:${state.traps.length}:${state.monsters.length}:${state.chests.length}:${state.bfsPath.length}`
+        : 'none';
     if (sig === this.lastPreviewSignature) return;
     this.lastPreviewSignature = sig;
 
     this.clearGroup(this.previewGroup);
-    if (!show || !tile || !sel) return;
 
-    if (sel.category === 'room') {
-      const bp = ROOM_MAP[sel.id];
-      if (!bp) return;
-      const valid = canPlaceRoom(state.grid, bp, tile.x, tile.z, rot);
-      const cells = getRoomWorldCells(bp, tile.x, tile.z, rot);
-      for (const c of cells) {
-        this.addPreviewCell(c.x, c.z, valid, isPending);
-      }
-      return;
+    if (showInspectRing && inspected) {
+      this.addPreviewCell(inspected.x, inspected.z, true, {
+        fill: '#FBBF24',
+        edge: '#FEF08A',
+      });
     }
+
+    if (!showPlacement || !tile || !sel) return;
 
     let valid = true;
     let dir = rot;
-    if (sel.category === 'trap') {
+    if (sel.category === 'floor') {
+      const brush = FLOOR_BRUSH_MAP[sel.id];
+      valid = brush ? canPaintFloor(state.grid, brush.id, tile.x, tile.z).ok : false;
+      this.addPreviewCell(tile.x, tile.z, valid);
+      return;
+    } else if (sel.category === 'trap') {
       const check = canPlaceTrap(
         state.grid,
         state.traps,
@@ -828,17 +937,17 @@ export class HD2DScene {
       valid = state.grid[tile.z]?.[tile.x] !== 'VOID';
     }
 
-    this.addPreviewCell(tile.x, tile.z, valid, isPending);
+    this.addPreviewCell(tile.x, tile.z, valid);
 
     if (sel.category === 'trap' && TRAP_MAP[sel.id]?.directional) {
       const vec = DIR_VECTORS[dir];
       const arrowMat = new THREE.MeshBasicMaterial({
         color: '#FFF3B0',
         transparent: true,
-        opacity: 0.92,
+        opacity: 0.95,
       });
-      const arrow = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.08, 0.58), arrowMat);
-      arrow.position.set(tile.x + vec.x * 0.45, 0.14, tile.z + vec.z * 0.45);
+      const arrow = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.08, 0.54), arrowMat);
+      arrow.position.set(tile.x + vec.x * 0.42, 0.14, tile.z + vec.z * 0.42);
       arrow.rotation.y = Math.atan2(vec.x, vec.z);
       this.previewGroup.add(arrow);
     }
@@ -869,31 +978,56 @@ export class HD2DScene {
     this.lastFrameMs = nowMs;
     this.elapsed += dt;
 
-    // Camera keyboard pan
-    let panX = 0;
-    let panZ = 0;
-    if (this.keysHeld.has('w') || this.keysHeld.has('arrowup')) panZ -= 1;
-    if (this.keysHeld.has('s') || this.keysHeld.has('arrowdown')) panZ += 1;
-    if (this.keysHeld.has('a') || this.keysHeld.has('arrowleft')) panX -= 1;
-    if (this.keysHeld.has('d') || this.keysHeld.has('arrowright')) panX += 1;
-    if (panX !== 0 || panZ !== 0) {
-      const speed = 7.5 / this.zoom;
-      this.targetX = THREE.MathUtils.clamp(this.targetX + panX * speed * dt, 2, 14);
-      this.targetZ = THREE.MathUtils.clamp(this.targetZ + panZ * speed * dt, 1, 14);
+    const initialStore = useGameStore.getState();
+
+    // Smooth 4-way isometric yaw Lerp
+    const targetYaw = Math.PI / 4 + initialStore.cameraAngleIndex * (Math.PI / 2);
+    let yawDiff = targetYaw - this.currentYaw;
+    while (yawDiff > Math.PI) yawDiff -= Math.PI * 2;
+    while (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
+    if (Math.abs(yawDiff) > 0.0005) {
+      this.currentYaw += yawDiff * Math.min(1, dt * 11);
       this.updateCameraTransform();
     }
 
-    const store = useGameStore.getState();
-    if (store.phase === 'INVASION_PHASE') {
-      store.tickSimulation(dt);
+    // Camera-relative keyboard pan
+    let panRight = 0;
+    let panFwd = 0;
+    if (this.keysHeld.has('w') || this.keysHeld.has('arrowup')) panFwd += 1;
+    if (this.keysHeld.has('s') || this.keysHeld.has('arrowdown')) panFwd -= 1;
+    if (this.keysHeld.has('d') || this.keysHeld.has('arrowright')) panRight += 1;
+    if (this.keysHeld.has('a') || this.keysHeld.has('arrowleft')) panRight -= 1;
+    if (panRight !== 0 || panFwd !== 0) {
+      const speed = 7.5 / this.zoom;
+      this.panCamera(panRight * speed * dt, panFwd * speed * dt);
+    }
+
+    if (initialStore.phase === 'INVASION_PHASE') {
+      initialStore.tickSimulation(dt);
     }
 
     const latest = useGameStore.getState();
 
-    // Update ambient & hemisphere light for Darkness skill
+    // Placement bounce animation tracking
+    if (latest.lastPlacedTile && latest.lastPlacedTile.seq !== this.lastSeenPlacedSeq) {
+      this.lastSeenPlacedSeq = latest.lastPlacedTile.seq;
+      this.tileBounceTimers.set(
+        `${latest.lastPlacedTile.x},${latest.lastPlacedTile.z}`,
+        0.32,
+      );
+    }
+    for (const [k, rem] of Array.from(this.tileBounceTimers.entries())) {
+      const next = rem - dt;
+      if (next <= 0) this.tileBounceTimers.delete(k);
+      else this.tileBounceTimers.set(k, next);
+    }
+
+    // Bright sunny sky/daylight vs Overlord Darkness skill
     const isDark = latest.darknessTimer > 0;
-    this.ambientLight.intensity = isDark ? 0.28 : 0.72;
-    this.hemiLight.intensity = isDark ? 0.22 : 0.68;
+    this.ambientLight.intensity = isDark ? 0.42 : 1.35;
+    this.hemiLight.intensity = isDark ? 0.18 : 0.45;
+    this.dirLight.intensity = isDark ? 0.35 : 0.95;
+    (this.scene.background as THREE.Color).set(isDark ? '#2E2648' : '#9BD4E8');
 
     // Animate torches & Demon Core bobbing
     const torchFrameIdx = Math.floor(this.elapsed * 7) % 3;
@@ -905,8 +1039,8 @@ export class HD2DScene {
       const flicker =
         Math.sin(this.elapsed * 9.5 + tr.phase) * 0.35 +
         Math.sin(this.elapsed * 17 + tr.phase) * 0.16;
-      tr.light.intensity = (isDark ? 1.4 : 3.4) + flicker;
-      tr.light.position.x = tr.baseX + Math.sin(this.elapsed * 8 + tr.phase) * 0.04;
+      tr.light.intensity = (isDark ? 1.8 : 1.15) + flicker * 0.4;
+      tr.light.position.x = tr.baseX + Math.sin(this.elapsed * 8 + tr.phase) * 0.03;
       const mat = tr.mesh.material as THREE.MeshBasicMaterial;
       if (mat.map !== torchTex) {
         mat.map = torchTex;
@@ -915,10 +1049,14 @@ export class HD2DScene {
       tr.mesh.lookAt(this.camera.position.x, tr.mesh.position.y, this.camera.position.z);
     }
 
+    for (const wt of this.wallTrapBillboards) {
+      wt.lookAt(this.camera.position.x, wt.position.y, this.camera.position.z);
+    }
+
     const idleToggle = Math.floor(this.elapsed * 3.2) % 2 === 0;
 
     if (this.coreMesh) {
-      this.coreMesh.position.y = 0.78 + Math.sin(this.elapsed * 2.2) * 0.07;
+      this.coreMesh.position.y = 0.56 + Math.sin(this.elapsed * 2.2) * 0.05;
       const coreTex = spriteAtlas.getTexture('obj_demon_core', idleToggle ? 'idle0' : 'idle1');
       const mat = this.coreMesh.material as THREE.MeshStandardMaterial;
       if (mat.map !== coreTex) {
@@ -928,7 +1066,7 @@ export class HD2DScene {
       this.coreMesh.lookAt(this.camera.position.x, this.coreMesh.position.y, this.camera.position.z);
     }
     if (this.coreLight) {
-      this.coreLight.intensity = 2.8 + Math.sin(this.elapsed * 3.5) * 0.4;
+      this.coreLight.intensity = 1.25 + Math.sin(this.elapsed * 3.5) * 0.25;
     }
     if (this.overlordMesh) {
       const oTex = spriteAtlas.getTexture('obj_overlord', idleToggle ? 'idle0' : 'idle1');
@@ -969,7 +1107,7 @@ export class HD2DScene {
             opacity: 0.78,
           }),
         );
-        mesh.position.set(sx, 0.45, sz);
+        mesh.position.set(sx, 0.22, sz);
         this.dynamicGroup.add(mesh);
         this.sealMeshes.set(k, mesh);
       }
@@ -988,7 +1126,7 @@ export class HD2DScene {
         this.projectileMeshes.set(p.uid, mesh);
         this.dynamicGroup.add(mesh);
       }
-      mesh.position.set(p.x, 0.46, p.z);
+      mesh.position.set(p.x, 0.34, p.z);
     }
     for (const [uid, mesh] of Array.from(this.projectileMeshes.entries())) {
       if (!activeProjIds.has(uid)) {
@@ -1012,9 +1150,20 @@ export class HD2DScene {
       };
     };
 
+    const getBounce = (gx: number, gz: number) => {
+      const rem = this.tileBounceTimers.get(`${Math.round(gx)},${Math.round(gz)}`);
+      if (!rem) return { jumpY: 0, sx: 1, sy: 1 };
+      const p = 1 - rem / 0.32;
+      return {
+        jumpY: Math.sin(p * Math.PI) * 0.26,
+        sx: 1 + Math.sin(p * Math.PI * 2) * 0.18,
+        sy: 1 - Math.sin(p * Math.PI * 2) * 0.14,
+      };
+    };
+
     // Chests
     for (const ch of latest.chests) {
-      if (ch.defId === 'CHEST_MIMIC' && ch.triggered) continue; // transformed into monster
+      if (ch.defId === 'CHEST_MIMIC' && ch.triggered) continue;
       activeBillboards.add(ch.uid);
       const mesh = this.getOrCreateBillboard(ch.uid);
       const def = CHEST_MAP[ch.defId];
@@ -1024,12 +1173,13 @@ export class HD2DScene {
         mat.map = tex;
         mat.needsUpdate = true;
       }
-      mesh.position.set(ch.x, 0.42, ch.z);
-      mesh.scale.set(0.88, 0.88, 1);
+      const b = getBounce(ch.x, ch.z);
+      mesh.position.set(ch.x, 0.3 + b.jumpY, ch.z);
+      mesh.scale.set(0.86 * b.sx, 0.86 * b.sy, 1);
       mesh.lookAt(this.camera.position.x, mesh.position.y, this.camera.position.z);
 
       if (ch.openingProgress > 0 && !ch.opened) {
-        const scr = projectPoint(ch.x, 1.05, ch.z);
+        const scr = projectPoint(ch.x, 0.78, ch.z);
         if (scr.visible) {
           overlayEntities.push({
             uid: ch.uid,
@@ -1064,13 +1214,18 @@ export class HD2DScene {
         mat.map = tex;
         mat.needsUpdate = true;
       }
-      const scale = mon.isMiniSlime ? 0.62 : 0.96;
-      mesh.scale.set(scale, scale, 1);
-      mesh.position.set(mon.worldX, 0.44 * scale, mon.worldZ);
+      const scale = mon.isMiniSlime ? 0.65 : 0.96;
+      const b = getBounce(mon.x, mon.z);
+      const hop =
+        latest.phase === 'INVASION_PHASE' && (!mon.disguised || mon.defId !== 'MON_GARGOYLE')
+          ? Math.abs(Math.sin(this.elapsed * 10.5 + mon.x * 0.7 + mon.z * 1.1)) * 0.07
+          : 0;
+      mesh.scale.set(scale * b.sx, scale * b.sy, 1);
+      mesh.position.set(mon.worldX, 0.34 * scale + hop + b.jumpY, mon.worldZ);
       mesh.lookAt(this.camera.position.x, mesh.position.y, this.camera.position.z);
 
       if (latest.phase === 'INVASION_PHASE' && mon.hp < mon.maxHp) {
-        const scr = projectPoint(mon.worldX, 1.02, mon.worldZ);
+        const scr = projectPoint(mon.worldX, 0.78, mon.worldZ);
         if (scr.visible) {
           overlayEntities.push({
             uid: mon.uid,
@@ -1091,7 +1246,7 @@ export class HD2DScene {
       const mesh = this.getOrCreateBillboard(adv.uid);
       let variant: FrameVariant = idleToggle ? 'idle0' : 'idle1';
       if (adv.sylvieTrappedTimer > 0 && adv.classId === 'hero_sylvie') {
-        variant = 'extra'; // hero_sylvie_trapped!
+        variant = 'extra';
       } else if (adv.hitFlashTimer > 0) {
         variant = 'hit';
       }
@@ -1104,15 +1259,18 @@ export class HD2DScene {
       }
       const scale = adv.classId.startsWith('hero_') ? 1.12 : 0.96;
       mesh.scale.set(scale, scale, 1);
-      // Barnaby tipsy wobble when drinking
       const wobble =
         adv.classId === 'hero_barnaby' && adv.pauseTimer > 0
           ? Math.sin(this.elapsed * 18) * 0.14
           : 0;
-      mesh.position.set(adv.worldX + wobble, 0.45 * scale, adv.worldZ);
+      const hop =
+        adv.pauseTimer <= 0 && adv.sylvieTrappedTimer <= 0
+          ? Math.abs(Math.sin(this.elapsed * 11 + adv.worldX + adv.worldZ)) * 0.075
+          : 0;
+      mesh.position.set(adv.worldX + wobble, 0.34 * scale + hop, adv.worldZ);
       mesh.lookAt(this.camera.position.x, mesh.position.y, this.camera.position.z);
 
-      const scr = projectPoint(adv.worldX, 1.08, adv.worldZ);
+      const scr = projectPoint(adv.worldX, 0.84, adv.worldZ);
       if (scr.visible) {
         overlayEntities.push({
           uid: adv.uid,
@@ -1136,10 +1294,10 @@ export class HD2DScene {
       }
     }
 
-    // Project speech bubbles & floating texts & mobile anchor
+    // Project speech bubbles & floating texts
     const projectedBubbles: ProjectedOverlay['bubbles'] = [];
     for (const b of latest.bubbles) {
-      const scr = projectPoint(b.worldX, 1.38, b.worldZ);
+      const scr = projectPoint(b.worldX, 1.05, b.worldZ);
       if (scr.visible) {
         projectedBubbles.push({
           uid: b.uid,
@@ -1153,7 +1311,7 @@ export class HD2DScene {
 
     const projectedFloats: ProjectedOverlay['floats'] = [];
     for (const f of latest.floatingTexts) {
-      const scr = projectPoint(f.worldX, 1.25, f.worldZ);
+      const scr = projectPoint(f.worldX, 0.95, f.worldZ);
       if (scr.visible) {
         projectedFloats.push({
           uid: f.uid,
@@ -1165,20 +1323,11 @@ export class HD2DScene {
       }
     }
 
-    let mobileAnchor: ProjectedOverlay['mobileAnchor'] = null;
-    if (latest.mobilePending) {
-      const scr = projectPoint(latest.mobilePending.x, 1.15, latest.mobilePending.z);
-      if (scr.visible) {
-        mobileAnchor = { x: scr.x, y: scr.y };
-      }
-    }
-
     this.overlayAccum += dt;
     const isEmptyOverlay =
       overlayEntities.length === 0 &&
       projectedBubbles.length === 0 &&
-      projectedFloats.length === 0 &&
-      mobileAnchor === null;
+      projectedFloats.length === 0;
 
     if (this.overlayAccum >= 0.05 && !(isEmptyOverlay && this.lastOverlayEmpty)) {
       this.overlayAccum = 0;
@@ -1187,7 +1336,6 @@ export class HD2DScene {
         entities: overlayEntities,
         bubbles: projectedBubbles,
         floats: projectedFloats,
-        mobileAnchor,
       });
     }
 

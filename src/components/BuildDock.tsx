@@ -1,506 +1,506 @@
 import React from 'react';
 import {
   AlertTriangle,
-  ArrowRightLeft,
-  Coins,
-  Lock,
+  Hand,
+  Move,
+  Play,
   RotateCw,
-  Swords,
   Trash2,
+  X,
 } from 'lucide-react';
 import { spriteAtlas } from '../assets/spriteAtlas';
-import { CHEST_DEFS } from '../data/chests';
-import { MONSTER_DEFS } from '../data/monsters';
-import { ROOM_BLUEPRINTS } from '../data/rooms';
-import { TRAP_DEFS } from '../data/traps';
+import { CHEST_DEFS, CHEST_MAP } from '../data/chests';
+import { MONSTER_DEFS, MONSTER_MAP } from '../data/monsters';
+import { FLOOR_BRUSHES } from '../data/rooms';
+import { TRAP_DEFS, TRAP_MAP } from '../data/traps';
+import { Direction } from '../data/types';
 import { getTranslations } from '../i18n';
 import { useGameStore } from '../store/gameStore';
-import { MobileConfirmBar } from './MobileConfirmBar';
+
+const DIR_ARROWS: Record<Direction, string> = {
+  0: '↑',
+  1: '→',
+  2: '↓',
+  3: '←',
+};
 
 export const BuildDock: React.FC = () => {
-  const locale = useGameStore((s) => s.locale);
   const phase = useGameStore((s) => s.phase);
+  const locale = useGameStore((s) => s.locale);
   const day = useGameStore((s) => s.day);
   const gold = useGameStore((s) => s.gold);
   const bfsConnected = useGameStore((s) => s.bfsConnected);
+  const saveData = useGameStore((s) => s.saveData);
   const activeTab = useGameStore((s) => s.activeTab);
   const selection = useGameStore((s) => s.selection);
+  const rotation = useGameStore((s) => s.rotation);
+  const inspectedUnit = useGameStore((s) => s.inspectedUnit);
   const moveSelection = useGameStore((s) => s.moveSelection);
-  const mobilePending = useGameStore((s) => s.mobilePending);
-  const ownedRooms = useGameStore((s) => s.ownedRooms);
-  const relics = useGameStore((s) => s.relics);
-  const saveData = useGameStore((s) => s.saveData);
+  const traps = useGameStore((s) => s.traps);
+  const monsters = useGameStore((s) => s.monsters);
+  const chests = useGameStore((s) => s.chests);
 
   const setActiveTab = useGameStore((s) => s.setActiveTab);
   const setSelection = useGameStore((s) => s.setSelection);
   const rotateSelection = useGameStore((s) => s.rotateSelection);
+  const clearInspectedUnit = useGameStore((s) => s.clearInspectedUnit);
+  const startMoveInspected = useGameStore((s) => s.startMoveInspected);
+  const sellInspected = useGameStore((s) => s.sellInspected);
   const startInvasion = useGameStore((s) => s.startInvasion);
+  const showToast = useGameStore((s) => s.showToast);
 
   if (phase !== 'BUILD_PHASE') return null;
-
   const t = getTranslations(locale);
   const unlockedSet = new Set(saveData.unlockedIds);
-  const trapDiscount = relics.includes('relic_torch_discount') ? 0.85 : 1.0;
-  const isBossDay = day === 5 || day === 10 || day === 15;
-  const startLabel = t.hud.startInvasionWithDay.replace('{day}', String(day));
 
-  const getSelectedDescription = (): string | null => {
-    if (!selection) return null;
-    if (selection.category === 'tool') {
-      if (selection.id === 'move') {
-        return moveSelection ? t.dock.selectedUnitMove : t.dock.moveHint;
+  // Completely hide locked blueprints from BuildDock (surprise discovery design!)
+  const visibleFloors = FLOOR_BRUSHES.filter(
+    (b) => b.initiallyUnlocked || unlockedSet.has(b.unlockKey),
+  );
+  const visibleTraps = TRAP_DEFS.filter(
+    (tr) => tr.initiallyUnlocked || unlockedSet.has(tr.unlockKey),
+  );
+  const visibleMonsters = MONSTER_DEFS.filter(
+    (m) => m.initiallyUnlocked || unlockedSet.has(m.unlockKey),
+  );
+  const visibleChests = CHEST_DEFS.filter(
+    (c) => c.initiallyUnlocked || unlockedSet.has(c.unlockKey),
+  );
+
+  // Resolve inspected unit info + 80% refund display (rounded to match gameStore.ts)
+  let inspectedInfo: { name: string; thumb: string; refund: number } | null = null;
+  if (inspectedUnit) {
+    if (inspectedUnit.kind === 'trap') {
+      const tr = traps.find((x) => x.uid === inspectedUnit.uid);
+      const def = tr ? TRAP_MAP[tr.defId] : undefined;
+      if (def && tr) {
+        inspectedInfo = {
+          name: t.traps[tr.defId]?.name ?? tr.defId,
+          thumb: spriteAtlas.getThumbnailUrl(def.spriteId),
+          refund: Math.round(def.cost * 0.8),
+        };
       }
-      return t.dock.sellHint;
+    } else if (inspectedUnit.kind === 'monster') {
+      const m = monsters.find((x) => x.uid === inspectedUnit.uid);
+      const def = m ? MONSTER_MAP[m.defId] : undefined;
+      if (def && m) {
+        inspectedInfo = {
+          name: t.monsters[m.defId]?.name ?? m.defId,
+          thumb: spriteAtlas.getThumbnailUrl(def.spriteId),
+          refund: Math.round(def.cost * 0.8),
+        };
+      }
+    } else if (inspectedUnit.kind === 'chest') {
+      const c = chests.find((x) => x.uid === inspectedUnit.uid);
+      const def = c ? CHEST_MAP[c.defId] : undefined;
+      if (def && c) {
+        inspectedInfo = {
+          name: t.chests[c.defId]?.name ?? c.defId,
+          thumb: spriteAtlas.getThumbnailUrl(def.spriteId),
+          refund: Math.round(def.cost * 0.8),
+        };
+      }
     }
-    if (selection.category === 'room') return t.rooms[selection.id]?.desc ?? null;
-    if (selection.category === 'trap') return t.traps[selection.id]?.desc ?? null;
-    if (selection.category === 'monster') return t.monsters[selection.id]?.desc ?? null;
-    if (selection.category === 'chest') return t.chests[selection.id]?.desc ?? null;
+  }
+
+  // Contextual single-line tip bar (only when active brush or moveSelection is selected)
+  const renderHintText = (): { title: string; detail: string } | null => {
+    if (moveSelection) {
+      return {
+        title: t.dock.toolMoveShort,
+        detail: t.dock.inspectMoving,
+      };
+    }
+    if (!selection) return null;
+    if (selection.category === 'floor') {
+      const info = t.floors[selection.id];
+      return info ? { title: info.name, detail: `${info.desc} · ${t.dock.brushTipMobile}` } : null;
+    }
+    if (selection.category === 'trap') {
+      const info = t.traps[selection.id];
+      const def = TRAP_MAP[selection.id];
+      const suffix = def?.continuous ? ` · ${t.dock.brushTipMobile}` : '';
+      return info ? { title: info.name, detail: `${info.desc}${suffix}` } : null;
+    }
+    if (selection.category === 'monster') {
+      const info = t.monsters[selection.id];
+      return info ? { title: info.name, detail: info.desc } : null;
+    }
+    if (selection.category === 'chest') {
+      const info = t.chests[selection.id];
+      return info ? { title: info.name, detail: info.desc } : null;
+    }
     return null;
   };
 
-  const selectedDesc = getSelectedDescription();
+  const hint = renderHintText();
+  const isBrowseMode = selection === null && !moveSelection;
+  const showRotateObjBtn =
+    selection?.category === 'trap' && Boolean(TRAP_MAP[selection.id]?.directional);
+  const isBossDay = day === 5 || day === 10 || day === 15;
+  const startLabel = t.hud.startInvasionWithDay.replace('{day}', String(day));
 
-  const renderCards = (layout: 'horizontal' | 'grid') => {
-    const cardSizeClass =
-      layout === 'horizontal'
-        ? 'w-[116px] shrink-0 p-2 rounded-lg flex flex-col gap-1 text-left transition'
-        : 'w-full p-2 rounded-lg flex flex-col gap-1 text-left transition';
+  const handleStartInvasionClick = () => {
+    if (!bfsConnected) {
+      showToast(t.hud.pathBlockedToast);
+      return;
+    }
+    startInvasion();
+  };
 
+  type CardItem = {
+    id: string;
+    category: 'floor' | 'trap' | 'monster' | 'chest';
+    name: string;
+    cost: number;
+    costLabel: string;
+    thumb: string;
+    selected: boolean;
+    onSelect: () => void;
+  };
+
+  const buildCurrentCards = (): CardItem[] => {
+    if (activeTab === 'floor') {
+      return visibleFloors.map((b) => {
+        const selected = selection?.category === 'floor' && selection.id === b.id;
+        return {
+          id: b.id,
+          category: 'floor',
+          name: t.floors[b.id]?.name ?? b.id,
+          cost: 0,
+          costLabel: t.floors[b.id]?.tag ?? t.common.free,
+          thumb: spriteAtlas.getThumbnailUrl(b.spriteId),
+          selected,
+          onSelect: () =>
+            setSelection(selected ? null : { category: 'floor', id: b.id }),
+        };
+      });
+    }
+    if (activeTab === 'trap') {
+      return visibleTraps.map((tr) => {
+        const selected = selection?.category === 'trap' && selection.id === tr.id;
+        return {
+          id: tr.id,
+          category: 'trap',
+          name: t.traps[tr.id]?.name ?? tr.id,
+          cost: tr.cost,
+          costLabel: `${tr.cost}G`,
+          thumb: spriteAtlas.getThumbnailUrl(tr.spriteId),
+          selected,
+          onSelect: () =>
+            setSelection(selected ? null : { category: 'trap', id: tr.id }),
+        };
+      });
+    }
+    if (activeTab === 'monster') {
+      return visibleMonsters.map((m) => {
+        const selected = selection?.category === 'monster' && selection.id === m.id;
+        return {
+          id: m.id,
+          category: 'monster',
+          name: t.monsters[m.id]?.name ?? m.id,
+          cost: m.cost,
+          costLabel: `${m.cost}G`,
+          thumb: spriteAtlas.getThumbnailUrl(m.spriteId),
+          selected,
+          onSelect: () =>
+            setSelection(selected ? null : { category: 'monster', id: m.id }),
+        };
+      });
+    }
+    return visibleChests.map((c) => {
+      const selected = selection?.category === 'chest' && selection.id === c.id;
+      return {
+        id: c.id,
+        category: 'chest',
+        name: t.chests[c.id]?.name ?? c.id,
+        cost: c.cost,
+        costLabel: `${c.cost}G`,
+        thumb: spriteAtlas.getThumbnailUrl(c.spriteId),
+        selected,
+        onSelect: () =>
+          setSelection(selected ? null : { category: 'chest', id: c.id }),
+      };
+    });
+  };
+
+  const cards = buildCurrentCards();
+
+  const renderTabsAndTools = (compact: boolean) => (
+    <div className="flex items-center justify-between gap-1 overflow-x-auto pb-0.5">
+      <div className="flex items-center gap-1 shrink-0">
+        {(
+          [
+            ['floor', t.dock.tabFloorShort],
+            ['trap', t.dock.tabTrapsShort],
+            ['monster', t.dock.tabMonstersShort],
+            ['chest', t.dock.tabChestsShort],
+          ] as const
+        ).map(([key, label]) => (
+          <button
+            key={key}
+            id={`tab-${key}${compact ? '' : '-desktop'}`}
+            onClick={() => setActiveTab(key)}
+            className={`whitespace-nowrap shrink-0 px-2 py-1 rounded-lg text-[11px] font-black transition border ${
+              activeTab === key
+                ? 'btn-brass'
+                : 'bg-[#F2E2BF] text-[#6B4E37] border-[#B68F62] hover:bg-[#FFFDF7]'
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      <div className="flex items-center gap-1 shrink-0">
+        {showRotateObjBtn && (
+          <button
+            id={`btn-rotate-obj${compact ? '' : '-desktop'}`}
+            onClick={rotateSelection}
+            className="btn-brass px-1.5 py-1 rounded-lg text-[11px] font-black whitespace-nowrap shrink-0 flex items-center gap-0.5"
+            title={t.dock.rotateHint}
+          >
+            <RotateCw className="w-3 h-3 shrink-0" />
+            <span>
+              {t.dock.rotateObjShort} {DIR_ARROWS[rotation]}
+            </span>
+          </button>
+        )}
+
+        <button
+          id={`btn-browse-mode${compact ? '' : '-desktop'}`}
+          onClick={() => {
+            setSelection(null);
+            clearInspectedUnit();
+          }}
+          className={`px-1.5 py-1 rounded-lg text-[11px] font-black whitespace-nowrap shrink-0 flex items-center gap-0.5 border transition ${
+            isBrowseMode
+              ? 'btn-emerald'
+              : 'bg-[#FFFDF7] text-[#3A2518] border-[#6E4A30] hover:bg-[#FFE9A8]'
+          }`}
+          title={t.dock.browseTipMobile}
+        >
+          <Hand className="w-3 h-3 shrink-0" />
+          <span>{t.dock.browseBtn}</span>
+        </button>
+      </div>
+    </div>
+  );
+
+  const renderInspectorBar = () => {
+    if (!inspectedInfo) return null;
     return (
-      <>
-        {activeTab === 'room' &&
-          ROOM_BLUEPRINTS.map((bp) => {
-            const freeCount = ownedRooms[bp.id] ?? 0;
-            const cost = freeCount > 0 ? 0 : bp.cost;
-            const selected = selection?.category === 'room' && selection.id === bp.id;
-            const canAfford = gold >= cost;
-            const thumb = spriteAtlas.getThumbnailUrl(
-              bp.cells[0][0] === 'SWAMP' ? 'tile_floor_swamp' : 'tile_floor_stone',
-            );
-            const sizeTag = `${bp.cells[0].length}×${bp.cells.length}`;
-            return (
-              <button
-                key={bp.id}
-                id={`card-${bp.id}`}
-                onClick={() =>
-                  setSelection(selected ? null : { category: 'room', id: bp.id })
-                }
-                className={`${cardSizeClass} ${
-                  selected ? 'pixel-card-selected' : 'pixel-card hover:border-amber-400/50'
-                } ${!canAfford ? 'opacity-55' : ''}`}
-              >
-                <div className="flex items-center justify-between gap-1 w-full">
-                  <img src={thumb} alt={bp.id} className="w-7 h-7 pixelated rounded shrink-0" />
-                  {freeCount > 0 ? (
-                    <span className="font-pixel text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 whitespace-nowrap">
-                      {t.common.free}×{freeCount}
-                    </span>
-                  ) : (
-                    <span className="font-pixel text-[11px] font-bold text-amber-300 flex items-center gap-0.5 whitespace-nowrap">
-                      <Coins className="w-2.5 h-2.5" />
-                      {cost}
-                    </span>
-                  )}
-                </div>
-                <div className="text-[11px] font-bold text-stone-100 truncate w-full">
-                  {t.rooms[bp.id].name}
-                </div>
-                <div className="text-[10px] text-stone-400 truncate w-full">{sizeTag}</div>
-              </button>
-            );
-          })}
+      <div
+        id="unit-inspector-bar"
+        className="panel-brass rounded-xl px-2.5 py-1.5 flex items-center justify-between gap-2 shadow-xl"
+      >
+        <div className="flex items-center gap-1.5 min-w-0">
+          <img
+            src={inspectedInfo.thumb}
+            alt={inspectedInfo.name}
+            className="w-7 h-7 pixelated rounded bg-[#FFFDF7] border border-[#C5A173] shrink-0"
+          />
+          <span className="text-xs font-black text-[#3A2518] truncate">
+            {inspectedInfo.name}
+          </span>
+        </div>
 
-        {activeTab === 'trap' &&
-          TRAP_DEFS.map((tr) => {
-            const unlocked = unlockedSet.has(tr.unlockKey);
-            const cost = Math.round(tr.cost * trapDiscount);
-            const selected = selection?.category === 'trap' && selection.id === tr.id;
-            const thumb = spriteAtlas.getThumbnailUrl(tr.spriteId, 'idle0');
-            return (
-              <button
-                key={tr.id}
-                id={`card-${tr.id}`}
-                disabled={!unlocked}
-                onClick={() =>
-                  setSelection(selected ? null : { category: 'trap', id: tr.id })
-                }
-                title={!unlocked ? t.unlocks[tr.unlockKey]?.condition : t.traps[tr.id].desc}
-                className={`${cardSizeClass} ${
-                  !unlocked
-                    ? 'pixel-card opacity-50 cursor-not-allowed'
-                    : selected
-                      ? 'pixel-card-selected'
-                      : 'pixel-card hover:border-amber-400/50'
-                } ${unlocked && gold < cost ? 'opacity-60' : ''}`}
-              >
-                <div className="flex items-center justify-between gap-1 w-full">
-                  <div className="relative shrink-0">
-                    <img src={thumb} alt={tr.id} className="w-7 h-7 pixelated rounded" />
-                    {!unlocked && (
-                      <Lock className="w-3.5 h-3.5 text-amber-300 absolute inset-0 m-auto drop-shadow" />
-                    )}
-                  </div>
-                  {unlocked ? (
-                    <span className="font-pixel text-[11px] font-bold text-amber-300 whitespace-nowrap">
-                      {cost}G
-                    </span>
-                  ) : (
-                    <span className="text-[10px] text-rose-300 whitespace-nowrap">
-                      {t.common.locked}
-                    </span>
-                  )}
-                </div>
-                <div className="text-[11px] font-bold text-stone-100 truncate w-full">
-                  {t.traps[tr.id].name}
-                </div>
-                <div className="text-[10px] text-stone-400 truncate w-full">
-                  {t.traps[tr.id].placementLabel}
-                </div>
-              </button>
-            );
-          })}
-
-        {activeTab === 'monster' &&
-          MONSTER_DEFS.map((m) => {
-            const unlocked = unlockedSet.has(m.unlockKey);
-            const selected = selection?.category === 'monster' && selection.id === m.id;
-            const thumb = spriteAtlas.getThumbnailUrl(m.spriteId, 'idle0');
-            return (
-              <button
-                key={m.id}
-                id={`card-${m.id}`}
-                disabled={!unlocked}
-                onClick={() =>
-                  setSelection(selected ? null : { category: 'monster', id: m.id })
-                }
-                title={!unlocked ? t.unlocks[m.unlockKey]?.condition : t.monsters[m.id].desc}
-                className={`${cardSizeClass} ${
-                  !unlocked
-                    ? 'pixel-card opacity-50 cursor-not-allowed'
-                    : selected
-                      ? 'pixel-card-selected'
-                      : 'pixel-card hover:border-amber-400/50'
-                } ${unlocked && gold < m.cost ? 'opacity-60' : ''}`}
-              >
-                <div className="flex items-center justify-between gap-1 w-full">
-                  <div className="relative shrink-0">
-                    <img src={thumb} alt={m.id} className="w-7 h-7 pixelated rounded" />
-                    {!unlocked && (
-                      <Lock className="w-3.5 h-3.5 text-amber-300 absolute inset-0 m-auto" />
-                    )}
-                  </div>
-                  {unlocked ? (
-                    <span className="font-pixel text-[11px] font-bold text-amber-300 whitespace-nowrap">
-                      {m.cost}G
-                    </span>
-                  ) : (
-                    <span className="text-[10px] text-rose-300 whitespace-nowrap">
-                      {t.common.locked}
-                    </span>
-                  )}
-                </div>
-                <div className="text-[11px] font-bold text-stone-100 truncate w-full">
-                  {t.monsters[m.id].name}
-                </div>
-                <div className="text-[10px] text-stone-400 truncate w-full">
-                  {t.monsters[m.id].role}
-                </div>
-              </button>
-            );
-          })}
-
-        {activeTab === 'chest' &&
-          CHEST_DEFS.map((c) => {
-            const unlocked = unlockedSet.has(c.unlockKey);
-            const selected = selection?.category === 'chest' && selection.id === c.id;
-            const thumb = spriteAtlas.getThumbnailUrl(c.spriteId, 'idle0');
-            return (
-              <button
-                key={c.id}
-                id={`card-${c.id}`}
-                disabled={!unlocked}
-                onClick={() =>
-                  setSelection(selected ? null : { category: 'chest', id: c.id })
-                }
-                title={!unlocked ? t.unlocks[c.unlockKey]?.condition : t.chests[c.id].desc}
-                className={`${cardSizeClass} ${
-                  !unlocked
-                    ? 'pixel-card opacity-50 cursor-not-allowed'
-                    : selected
-                      ? 'pixel-card-selected'
-                      : 'pixel-card hover:border-amber-400/50'
-                } ${unlocked && gold < c.cost ? 'opacity-60' : ''}`}
-              >
-                <div className="flex items-center justify-between gap-1 w-full">
-                  <div className="relative shrink-0">
-                    <img src={thumb} alt={c.id} className="w-7 h-7 pixelated rounded" />
-                    {!unlocked && (
-                      <Lock className="w-3.5 h-3.5 text-amber-300 absolute inset-0 m-auto" />
-                    )}
-                  </div>
-                  {unlocked ? (
-                    <span className="font-pixel text-[11px] font-bold text-amber-300 whitespace-nowrap">
-                      {c.cost}G
-                    </span>
-                  ) : (
-                    <span className="text-[10px] text-rose-300 whitespace-nowrap">
-                      {t.common.locked}
-                    </span>
-                  )}
-                </div>
-                <div className="text-[11px] font-bold text-stone-100 truncate w-full">
-                  {t.chests[c.id].name}
-                </div>
-                <div className="text-[10px] text-emerald-300 truncate w-full">
-                  {t.chests[c.id].lureLabel}
-                </div>
-              </button>
-            );
-          })}
-      </>
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            id="btn-inspect-move"
+            onClick={startMoveInspected}
+            className="btn-brass px-2 py-1 rounded-lg text-[11px] font-black whitespace-nowrap flex items-center gap-1"
+          >
+            <Move className="w-3 h-3" />
+            <span>{t.dock.toolMoveShort}</span>
+          </button>
+          <button
+            id="btn-inspect-sell"
+            onClick={sellInspected}
+            className="btn-crimson px-2 py-1 rounded-lg text-[11px] font-black whitespace-nowrap flex items-center gap-1"
+          >
+            <Trash2 className="w-3 h-3" />
+            <span>
+              {t.dock.toolSellShort} +{inspectedInfo.refund}G
+            </span>
+          </button>
+          <button
+            onClick={clearInspectedUnit}
+            className="p-1 rounded-lg text-[#6B4E37] hover:bg-[#F2E2BF]"
+            aria-label={t.common.close}
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      </div>
     );
   };
 
-  const tabs: Array<['room' | 'trap' | 'monster' | 'chest', string, string]> = [
-    ['room', t.dock.tabRoomsShort, t.dock.tabRooms],
-    ['trap', t.dock.tabTrapsShort, t.dock.tabTraps],
-    ['monster', t.dock.tabMonstersShort, t.dock.tabMonsters],
-    ['chest', t.dock.tabChestsShort, t.dock.tabChests],
-  ];
-
   return (
     <>
-      {/* MOBILE / TABLET PORTRAIT BOTTOM DOCK (< 1024px) */}
-      <footer className="lg:hidden fixed bottom-2 left-2 right-2 z-20 pointer-events-none flex flex-col gap-1.5">
-        {/* Thumb-zone Mobile Confirm Bar OR Compact 1-Line Tip Strip */}
-        {mobilePending ? (
-          <MobileConfirmBar />
-        ) : (
-          (selectedDesc || relics.length > 0) && (
-            <div className="flex items-center justify-between gap-1.5">
-              {selectedDesc && (
-                <div className="pointer-events-auto panel-iron rounded-lg px-2.5 py-1 text-[11px] text-amber-100 truncate flex-1">
-                  {selectedDesc}
-                </div>
-              )}
-              {relics.length > 0 && (
-                <div className="pointer-events-auto panel-iron rounded-lg px-2 py-1 text-[10px] text-amber-300 whitespace-nowrap shrink-0">
-                  ★ {relics.length}
-                </div>
-              )}
+      {/* ==================== MOBILE / TABLET PORTRAIT COMPACT DOCK (< lg) ==================== */}
+      <div className="lg:hidden fixed bottom-1.5 left-1.5 right-1.5 z-20 pointer-events-none flex flex-col items-stretch gap-1">
+        {/* Placed Unit Single-Row Inspector Bar */}
+        {inspectedInfo && <div className="pointer-events-auto">{renderInspectorBar()}</div>}
+
+        {/* Single-line Selected Hint Strip (only visible when brush/move active) */}
+        {hint && (
+          <div className="pointer-events-auto panel-iron rounded-lg px-2.5 py-1 flex items-center justify-between gap-2 text-[11px] shadow">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <span className="font-black text-[#B45309] shrink-0 whitespace-nowrap">
+                {hint.title}:
+              </span>
+              <span className="text-[#3A2518] font-medium truncate">{hint.detail}</span>
             </div>
-          )
+            <button
+              onClick={() => setSelection(null)}
+              className="text-[#7C5638] hover:text-[#3A2518] shrink-0 p-0.5"
+              aria-label={t.common.close}
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
         )}
 
-        {/* 3-Tier Compact Bottom Panel */}
-        <div className="pointer-events-auto panel-brass rounded-xl p-2 flex flex-col gap-1.5">
-          {/* Tier 1: Unified Category Tabs + Compact Move/Sell Tools */}
-          <div className="flex items-center justify-between gap-1">
-            <div className="flex items-center gap-1 min-w-0">
-              {tabs.map(([tabKey, shortLabel]) => (
+        {/* Compact Kairosoft Dock (<= 24% height) */}
+        <div className="pointer-events-auto panel-brass rounded-2xl p-1.5 flex flex-col gap-1.5">
+          {renderTabsAndTools(true)}
+
+          {/* Horizontal Scroll Square Cards (3.5 - 4 visible at 390px) */}
+          <div className="flex gap-1.5 overflow-x-auto pb-0.5">
+            {cards.map((c) => {
+              const costColor = c.cost > gold ? 'text-[#E11D48]' : 'text-[#B45309]';
+              return (
                 <button
-                  key={tabKey}
-                  id={`dock-tab-${tabKey}`}
-                  onClick={() => setActiveTab(tabKey)}
-                  className={`px-2 py-1 rounded text-[11px] font-bold whitespace-nowrap transition ${
-                    activeTab === tabKey
-                      ? 'btn-brass'
-                      : 'bg-black/40 border border-white/10 text-stone-300 hover:bg-white/10'
+                  key={c.id}
+                  id={`card-${c.id}`}
+                  onClick={c.onSelect}
+                  className={`shrink-0 w-[82px] px-1.5 py-1.5 rounded-xl text-center flex flex-col items-center gap-0.5 ${
+                    c.selected ? 'pixel-card-selected' : 'pixel-card'
                   }`}
                 >
-                  {shortLabel}
+                  <img
+                    src={c.thumb}
+                    alt={c.name}
+                    className="w-8 h-8 pixelated rounded bg-[#FFFDF7] border border-[#DFC394]"
+                  />
+                  <span className="font-black text-[11px] text-[#3A2518] leading-tight truncate w-full">
+                    {c.name}
+                  </span>
+                  <span className={`font-pixel text-[10px] font-black leading-none ${costColor}`}>
+                    {c.costLabel}
+                  </span>
                 </button>
-              ))}
-            </div>
-
-            <div className="flex items-center gap-1 shrink-0">
-              <button
-                id="btn-tool-move"
-                onClick={() =>
-                  setSelection(
-                    selection?.category === 'tool' && selection.id === 'move'
-                      ? null
-                      : { category: 'tool', id: 'move' },
-                  )
-                }
-                title={t.dock.toolMove}
-                className={`px-2 py-1 rounded text-[11px] border whitespace-nowrap flex items-center gap-1 ${
-                  selection?.category === 'tool' && selection.id === 'move'
-                    ? 'bg-emerald-500 text-black border-emerald-200 font-bold'
-                    : 'bg-black/45 text-stone-200 border-white/15'
-                }`}
-              >
-                <ArrowRightLeft className="w-3 h-3 shrink-0" />
-                <span>{t.dock.toolMoveShort}</span>
-              </button>
-              <button
-                id="btn-tool-sell"
-                onClick={() =>
-                  setSelection(
-                    selection?.category === 'tool' && selection.id === 'sell'
-                      ? null
-                      : { category: 'tool', id: 'sell' },
-                  )
-                }
-                title={t.dock.toolSell}
-                className={`px-2 py-1 rounded text-[11px] border whitespace-nowrap flex items-center gap-1 ${
-                  selection?.category === 'tool' && selection.id === 'sell'
-                    ? 'bg-rose-500 text-white border-rose-200 font-bold'
-                    : 'bg-black/45 text-stone-200 border-white/15'
-                }`}
-              >
-                <Trash2 className="w-3 h-3 shrink-0" />
-                <span>{t.dock.toolSellShort}</span>
-              </button>
-            </div>
+              );
+            })}
           </div>
 
-          {/* Tier 2: Horizontal Scrollable Cards (~2.5-3 visible on 390px) */}
-          <div className="dock-scroll flex items-stretch gap-1.5 overflow-x-auto pb-0.5">
-            {renderCards('horizontal')}
-          </div>
-
-          {/* Tier 3: Moderate Height Start Invasion CTA */}
+          {/* Start Invasion Compact Action Bar */}
           <button
             id="btn-start-invasion"
-            onClick={startInvasion}
-            disabled={!bfsConnected}
-            title={!bfsConnected ? t.hud.pathBlockedTooltip : startLabel}
-            className={`w-full rounded-lg py-2.5 px-4 font-extrabold text-sm flex items-center justify-center gap-2 whitespace-nowrap transition ${
+            onClick={handleStartInvasionClick}
+            className={`w-full py-2 px-3 rounded-xl font-black text-xs sm:text-sm flex items-center justify-center gap-1.5 whitespace-nowrap ${
               bfsConnected
                 ? 'btn-crimson'
-                : 'bg-stone-800 text-stone-400 border-2 border-stone-600 cursor-not-allowed'
+                : 'bg-[#FFE4E6] border-2 border-[#E11D48] text-[#9F1239]'
             }`}
           >
             {bfsConnected ? (
-              <Swords className="w-4 h-4 shrink-0" />
+              <Play className="w-3.5 h-3.5 fill-current shrink-0" />
             ) : (
-              <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+              <AlertTriangle className="w-3.5 h-3.5 text-[#E11D48] shrink-0" />
             )}
             <span>{startLabel}</span>
             {isBossDay && (
-              <span className="text-[10px] font-pixel px-1.5 py-0.5 rounded bg-amber-400 text-black">
+              <span className="px-1.5 py-0.5 rounded bg-[#FFE27A] text-[#3A2518] border border-[#4A3222] text-[10px] font-pixel font-black">
                 {t.hud.bossTag}
               </span>
             )}
           </button>
         </div>
-      </footer>
+      </div>
 
-      {/* DESKTOP WIDESCREEN SIDEBAR (>= 1024px) */}
-      <aside className="hidden lg:flex fixed top-2 right-2 bottom-2 w-[320px] z-20 panel-brass rounded-xl p-3 flex-col gap-2.5">
-        {/* Category Tabs */}
-        <div className="grid grid-cols-4 gap-1">
-          {tabs.map(([tabKey, shortLabel, fullLabel]) => (
-            <button
-              key={tabKey}
-              onClick={() => setActiveTab(tabKey)}
-              title={fullLabel}
-              className={`py-1.5 px-1 rounded-lg text-xs font-bold whitespace-nowrap text-center transition ${
-                activeTab === tabKey
-                  ? 'btn-brass'
-                  : 'bg-black/40 border border-white/10 text-stone-300 hover:bg-white/10'
-              }`}
-            >
-              {shortLabel}
-            </button>
-          ))}
-        </div>
+      {/* ==================== DESKTOP SIDEBAR (>= 1024px) ==================== */}
+      <aside className="hidden lg:flex fixed top-2 right-2 bottom-2 w-[300px] z-20 pointer-events-auto panel-brass rounded-2xl p-3 flex-col gap-2.5">
+        {renderTabsAndTools(false)}
 
-        {/* Tools Strip */}
-        <div className="grid grid-cols-3 gap-1.5">
-          <button
-            id="btn-rotate-selection"
-            onClick={rotateSelection}
-            className="py-1.5 px-2 rounded-lg text-xs font-bold bg-sky-900/55 hover:bg-sky-800/75 border border-sky-400/45 text-sky-100 flex items-center justify-center gap-1 whitespace-nowrap"
-          >
-            <RotateCw className="w-3.5 h-3.5 shrink-0" />
-            <span>{t.dock.rotateHint}</span>
-          </button>
-          <button
-            onClick={() =>
-              setSelection(
-                selection?.category === 'tool' && selection.id === 'move'
-                  ? null
-                  : { category: 'tool', id: 'move' },
-              )
-            }
-            className={`py-1.5 px-2 rounded-lg text-xs font-bold border flex items-center justify-center gap-1 whitespace-nowrap ${
-              selection?.category === 'tool' && selection.id === 'move'
-                ? 'bg-emerald-500 text-black border-emerald-200'
-                : 'bg-black/45 text-stone-200 border-white/15 hover:bg-white/10'
-            }`}
-          >
-            <ArrowRightLeft className="w-3.5 h-3.5 shrink-0" />
-            <span>{t.dock.toolMoveShort}</span>
-          </button>
-          <button
-            onClick={() =>
-              setSelection(
-                selection?.category === 'tool' && selection.id === 'sell'
-                  ? null
-                  : { category: 'tool', id: 'sell' },
-              )
-            }
-            className={`py-1.5 px-2 rounded-lg text-xs font-bold border flex items-center justify-center gap-1 whitespace-nowrap ${
-              selection?.category === 'tool' && selection.id === 'sell'
-                ? 'bg-rose-500 text-white border-rose-200'
-                : 'bg-black/45 text-stone-200 border-white/15 hover:bg-white/10'
-            }`}
-          >
-            <Trash2 className="w-3.5 h-3.5 shrink-0" />
-            <span>{t.dock.toolSellShort}</span>
-          </button>
-        </div>
+        {inspectedInfo && renderInspectorBar()}
 
-        {/* 2-Column Scrollable Cards */}
-        <div className="flex-1 min-h-0 overflow-y-auto pr-0.5">
-          <div className="grid grid-cols-2 gap-2">{renderCards('grid')}</div>
-        </div>
-
-        {/* Selected Card Tooltip + Active Relics */}
-        {(selectedDesc || relics.length > 0) && (
-          <div className="panel-iron rounded-lg p-2.5 text-xs space-y-1.5">
-            {selectedDesc && (
-              <p className="text-amber-100 leading-relaxed">{selectedDesc}</p>
-            )}
-            {relics.length > 0 && (
-              <div className="flex flex-wrap items-center gap-1 pt-1 border-t border-white/10">
-                <span className="text-[10px] text-stone-400">{t.dock.activeRelics}:</span>
-                {relics.map((rid) => (
-                  <span
-                    key={rid}
-                    title={t.relics[rid]?.desc}
-                    className="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-400/35 text-amber-100"
-                  >
-                    {t.relics[rid]?.name}
-                  </span>
-                ))}
+        {/* Contextual Hint Panel */}
+        <div className="panel-iron rounded-xl px-2.5 py-2 text-xs min-h-[48px] flex items-center">
+          {hint ? (
+            <div className="flex items-start justify-between gap-2 w-full">
+              <div className="min-w-0">
+                <div className="font-black text-[#B45309] truncate">{hint.title}</div>
+                <div className="text-[11px] text-[#6B4E37] font-medium leading-snug line-clamp-2">
+                  {hint.detail}
+                </div>
               </div>
-            )}
+              <button
+                onClick={() => setSelection(null)}
+                className="text-[#7C5638] hover:text-[#3A2518] shrink-0"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          ) : (
+            <span className="text-[11px] text-[#6B4E37] font-medium">
+              {t.dock.browseTipMobile}
+            </span>
+          )}
+        </div>
+
+        {/* 2-Column Blueprint Grid */}
+        <div className="flex-1 overflow-y-auto pr-1 grid grid-cols-2 gap-2 content-start">
+          {cards.map((c) => {
+            const costColor = c.cost > gold ? 'text-[#E11D48]' : 'text-[#B45309]';
+            return (
+              <button
+                key={c.id}
+                id={`card-desktop-${c.id}`}
+                onClick={c.onSelect}
+                className={`p-2 rounded-xl text-left flex flex-col gap-1.5 ${
+                  c.selected ? 'pixel-card-selected' : 'pixel-card'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-1">
+                  <img
+                    src={c.thumb}
+                    alt={c.name}
+                    className="w-9 h-9 pixelated rounded bg-[#FFFDF7] border border-[#DFC394]"
+                  />
+                  <span className={`font-pixel text-[11px] font-black ${costColor}`}>
+                    {c.costLabel}
+                  </span>
+                </div>
+                <span className="font-black text-xs text-[#3A2518] truncate w-full">
+                  {c.name}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        {!bfsConnected && (
+          <div className="rounded-xl bg-[#FFE4E6] border-2 border-[#FB7185] px-2.5 py-1.5 text-[11px] font-bold text-[#9F1239] flex items-center gap-1.5">
+            <AlertTriangle className="w-4 h-4 shrink-0 text-[#E11D48]" />
+            <span>{t.hud.pathBlockedTooltip}</span>
           </div>
         )}
 
-        {/* Pinned Start Invasion CTA */}
         <button
-          onClick={startInvasion}
-          disabled={!bfsConnected}
-          title={!bfsConnected ? t.hud.pathBlockedTooltip : startLabel}
-          className={`w-full rounded-xl py-3 px-4 font-extrabold text-sm flex items-center justify-center gap-2 whitespace-nowrap transition ${
+          id="btn-start-invasion-desktop"
+          onClick={handleStartInvasionClick}
+          className={`w-full py-3 px-4 rounded-xl font-black text-sm flex items-center justify-center gap-2 whitespace-nowrap ${
             bfsConnected
               ? 'btn-crimson'
-              : 'bg-stone-800 text-stone-400 border-2 border-stone-600 cursor-not-allowed'
+              : 'bg-[#FFE4E6] border-2 border-[#E11D48] text-[#9F1239]'
           }`}
         >
-          {bfsConnected ? (
-            <Swords className="w-4 h-4 shrink-0" />
-          ) : (
-            <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
-          )}
+          <Play className="w-4 h-4 fill-current shrink-0" />
           <span>{startLabel}</span>
           {isBossDay && (
-            <span className="text-[10px] font-pixel px-1.5 py-0.5 rounded bg-amber-400 text-black">
+            <span className="px-1.5 py-0.5 rounded bg-[#FFE27A] text-[#3A2518] border border-[#4A3222] text-[10px] font-pixel font-black">
               {t.hud.bossTag}
             </span>
           )}

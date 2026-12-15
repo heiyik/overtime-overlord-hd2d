@@ -17,12 +17,14 @@ export interface GridPos {
   z: number;
 }
 
-export interface RoomBlueprint {
-  id: string;
-  cost: number;
-  cells: ('STONE' | 'SWAMP')[][];
+export type FloorBrushId = 'floor_stone' | 'floor_erase' | 'floor_swamp';
+
+export interface FloorBrushDef {
+  id: FloorBrushId;
+  spriteId: string;
   initiallyUnlocked: boolean;
   unlockKey: string;
+  continuous: boolean;
 }
 
 export type TrapPlacement = 'floor' | 'wall';
@@ -43,6 +45,7 @@ export interface TrapDef {
   damage: number;
   cooldown: number;
   directional: boolean;
+  continuous: boolean;
   initiallyUnlocked: boolean;
   unlockKey: string;
 }
@@ -261,7 +264,6 @@ export interface RelicDef {
 }
 
 export type RewardOption =
-  | { kind: 'room'; id: string; rarity: RelicRarity }
   | { kind: 'trap'; id: TrapId; rarity: RelicRarity }
   | { kind: 'monster'; id: MonsterId; rarity: RelicRarity }
   | { kind: 'chest'; id: ChestId; rarity: RelicRarity }
@@ -276,12 +278,18 @@ export interface OverlordSkillDef {
 }
 
 export type BuildSelection =
-  | { category: 'room'; id: string }
+  | { category: 'floor'; id: FloorBrushId }
   | { category: 'trap'; id: TrapId }
   | { category: 'monster'; id: MonsterId }
   | { category: 'chest'; id: ChestId }
-  | { category: 'tool'; id: 'move' | 'sell' }
   | { category: 'skill'; id: OverlordSkillId };
+
+export interface InspectedUnit {
+  kind: 'trap' | 'monster' | 'chest';
+  uid: string;
+  x: number;
+  z: number;
+}
 
 export interface MetaStats {
   totalRuns: number;
@@ -292,6 +300,7 @@ export interface MetaStats {
   rotationsCount: number;
   chestLureCount: number;
   monsterBlockSeconds: number;
+  floorsModified: number;
 }
 
 export interface SaveData {
