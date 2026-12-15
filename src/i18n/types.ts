@@ -50,6 +50,9 @@ export interface Translations {
     buildPhase: string;
     invasionPhase: string;
     rewardPhase: string;
+    phaseBuildShort: string;
+    phaseInvasionShort: string;
+    phaseRewardShort: string;
     coreHp: string;
     manaGold: string;
     waveRemaining: string;
@@ -57,8 +60,12 @@ export interface Translations {
     speed1x: string;
     speed2x: string;
     startInvasion: string;
+    startInvasionWithDay: string;
+    bossTag: string;
     pathBlockedTooltip: string;
     pathBlockedToast: string;
+    menuBtn: string;
+    settingsMenuTitle: string;
     codexBtn: string;
     fullscreenBtn: string;
     tiltShiftOn: string;
@@ -76,14 +83,23 @@ export interface Translations {
     tabTraps: string;
     tabMonsters: string;
     tabChests: string;
+    tabRoomsShort: string;
+    tabTrapsShort: string;
+    tabMonstersShort: string;
+    tabChestsShort: string;
     toolMove: string;
     toolSell: string;
+    toolMoveShort: string;
+    toolSellShort: string;
     rotateHint: string;
     refund80: string;
     moveHint: string;
     sellHint: string;
     selectedUnitMove: string;
     activeRelics: string;
+    validPlacement: string;
+    invalidPlacement: string;
+    tapDragHint: string;
   };
   errors: {
     notEnoughGold: string;

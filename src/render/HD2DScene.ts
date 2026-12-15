@@ -20,6 +20,7 @@ import {
   getRoomWorldCells,
   GRID_SIZE,
   inBounds,
+  isWalkable,
 } from '../engine/grid';
 import { useGameStore } from '../store/gameStore';
 import { TiltShiftShader } from './TiltShiftShader';
@@ -82,6 +83,7 @@ export class HD2DScene {
   private overlordMesh: THREE.Mesh | null = null;
   private coreLight: THREE.PointLight | null = null;
   private ambientLight: THREE.AmbientLight;
+  private hemiLight: THREE.HemisphereLight;
   private dirLight: THREE.DirectionalLight;
 
   private torches: TorchRecord[] = [];
@@ -114,6 +116,7 @@ export class HD2DScene {
   private touchMode: 'none' | 'pan' | 'pinch' | 'place' = 'none';
   private lastTouchPos = { x: 0, y: 0 };
   private lastPinchDist = 0;
+  private lastTouchTimestamp = 0;
 
   private raycaster = new THREE.Raycaster();
   private groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
@@ -141,6 +144,12 @@ export class HD2DScene {
     const width = Math.max(320, container.clientWidth);
     const height = Math.max(240, container.clientHeight);
 
+    // Portrait mobile framing: pull back slightly so side room margins are immediately visible
+    if (width / height < 0.8) {
+      this.zoom = 0.84;
+      this.targetZ = 8.4;
+    }
+
     this.renderer = new THREE.WebGLRenderer({
       antialias: false,
       powerPreference: 'high-performance',
@@ -154,17 +163,20 @@ export class HD2DScene {
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color('#120F1E');
-    this.scene.fog = new THREE.FogExp2('#161324', 0.032);
+    this.scene.fog = new THREE.FogExp2('#161324', 0.021);
 
     this.camera = new THREE.PerspectiveCamera(32, width / height, 0.1, 100);
     this.updateCameraTransform();
 
-    // Base cold indigo ambient + directional shadow light (Spec 05)
-    this.ambientLight = new THREE.AmbientLight('#2A2640', 0.55);
+    // Base cold indigo ambient + hemisphere sky fill + front-top directional light so sprites aren't backlit
+    this.ambientLight = new THREE.AmbientLight('#3B365C', 0.72);
     this.scene.add(this.ambientLight);
 
-    this.dirLight = new THREE.DirectionalLight('#9E95D8', 0.88);
-    this.dirLight.position.set(12, 18, 6);
+    this.hemiLight = new THREE.HemisphereLight('#A8A2E0', '#1E1A30', 0.68);
+    this.scene.add(this.hemiLight);
+
+    this.dirLight = new THREE.DirectionalLight('#DDD8FF', 1.15);
+    this.dirLight.position.set(12, 19, 17);
     this.dirLight.castShadow = true;
     this.dirLight.shadow.mapSize.set(1024, 1024);
     this.dirLight.shadow.camera.left = -12;
@@ -172,7 +184,7 @@ export class HD2DScene {
     this.dirLight.shadow.camera.top = 12;
     this.dirLight.shadow.camera.bottom = -12;
     this.dirLight.shadow.camera.near = 2;
-    this.dirLight.shadow.camera.far = 40;
+    this.dirLight.shadow.camera.far = 42;
     this.dirLight.target.position.set(8, 0, 8);
     this.scene.add(this.dirLight);
     this.scene.add(this.dirLight.target);
@@ -283,6 +295,10 @@ export class HD2DScene {
   };
 
   private onPointerDown = (e: MouseEvent) => {
+    // Ignore synthetic mousedown events emitted right after mobile touch
+    if (performance.now() - this.lastTouchTimestamp < 600) {
+      return;
+    }
     if (e.button === 1 || e.button === 2) {
       this.isRightDragging = true;
       this.didRightDrag = false;
@@ -335,6 +351,7 @@ export class HD2DScene {
   };
 
   private onTouchStart = (e: TouchEvent) => {
+    this.lastTouchTimestamp = performance.now();
     if (e.touches.length === 2) {
       this.touchMode = 'pinch';
       this.lastPinchDist = Math.hypot(
@@ -353,6 +370,7 @@ export class HD2DScene {
         store.selection &&
         store.selection.category !== 'tool'
       ) {
+        e.preventDefault();
         this.touchMode = 'place';
         // Offset 1.2 tiles north so finger doesn't occlude placement (Spec 05)
         const tile = this.screenToTile(t.clientX, t.clientY, 1.2);
@@ -372,6 +390,7 @@ export class HD2DScene {
   };
 
   private onTouchMove = (e: TouchEvent) => {
+    this.lastTouchTimestamp = performance.now();
     if (e.touches.length === 2 && this.touchMode === 'pinch') {
       e.preventDefault();
       const dist = Math.hypot(
@@ -414,10 +433,14 @@ export class HD2DScene {
   };
 
   private onTouchEnd = (e: TouchEvent) => {
+    this.lastTouchTimestamp = performance.now();
     if (e.touches.length === 0) {
       if (this.touchMode === 'pan') {
         const store = useGameStore.getState();
         if (store.phase === 'INVASION_PHASE' && store.selection?.category === 'skill') {
+          const tile = this.screenToTile(this.lastTouchPos.x, this.lastTouchPos.y);
+          if (tile) store.handleTileClick(tile.x, tile.z);
+        } else if (store.phase === 'BUILD_PHASE' && store.selection?.category === 'tool') {
           const tile = this.screenToTile(this.lastTouchPos.x, this.lastTouchPos.y);
           if (tile) store.handleTileClick(tile.x, tile.z);
         }
@@ -492,6 +515,7 @@ export class HD2DScene {
       roughness: 0.9,
     });
 
+    const gridLinePoints: number[] = [];
     for (let z = 0; z < GRID_SIZE; z++) {
       for (let x = 0; x < GRID_SIZE; x++) {
         const cell = grid[z][x];
@@ -509,30 +533,73 @@ export class HD2DScene {
         mesh.position.set(x, 0, z);
         mesh.receiveShadow = true;
         this.dungeonGroup.add(mesh);
+
+        // Crisp subtle grid lines around walkable tiles
+        const x0 = x - 0.5;
+        const x1 = x + 0.5;
+        const z0 = z - 0.5;
+        const z1 = z + 0.5;
+        gridLinePoints.push(
+          x0, 0.014, z0, x1, 0.014, z0,
+          x1, 0.014, z0, x1, 0.014, z1,
+          x1, 0.014, z1, x0, 0.014, z1,
+          x0, 0.014, z1, x0, 0.014, z0,
+        );
       }
     }
 
+    if (gridLinePoints.length > 0) {
+      const gridGeo = new THREE.BufferGeometry();
+      gridGeo.setAttribute(
+        'position',
+        new THREE.Float32BufferAttribute(gridLinePoints, 3),
+      );
+      const gridMat = new THREE.LineBasicMaterial({
+        color: '#A7A1DF',
+        transparent: true,
+        opacity: 0.18,
+      });
+      this.dungeonGroup.add(new THREE.LineSegments(gridGeo, gridMat));
+    }
+
     const walls = computeWallTiles(grid);
-    const torchCandidates: GridPos[] = [];
+    const torchCandidates: Array<{ x: number; z: number; nx: number; nz: number }> = [];
+    const faceOrder: Array<[number, number]> = [
+      [0, 1], // South (+Z, facing camera)
+      [1, 0], // East (+X)
+      [-1, 0], // West (-X)
+      [0, -1], // North (-Z)
+    ];
+
     for (const w of walls) {
       const mesh = new THREE.Mesh(this.wallGeo, wallMat);
       mesh.position.set(w.x, 0.625, w.z);
       mesh.castShadow = true;
       mesh.receiveShadow = true;
       this.dungeonGroup.add(mesh);
-      if ((w.x + w.z * 3) % 5 === 0) {
-        torchCandidates.push(w);
+
+      if ((w.x + w.z * 2) % 4 === 0) {
+        for (const [fx, fz] of faceOrder) {
+          const cx = w.x + fx;
+          const cz = w.z + fz;
+          if (inBounds(cx, cz) && isWalkable(grid[cz][cx])) {
+            torchCandidates.push({ x: w.x, z: w.z, nx: fx, nz: fz });
+            break;
+          }
+        }
       }
     }
 
-    // Cap flickering torch lights at 9 for smooth WebGL shader compilation + 60fps
-    const maxTorches = 9;
+    // Cap flickering torch lights at 10 for smooth WebGL shader compilation + 60fps
+    const maxTorches = 10;
     const stride = Math.max(1, Math.floor(torchCandidates.length / maxTorches));
     let torchCount = 0;
     for (let i = 0; i < torchCandidates.length && torchCount < maxTorches; i += stride) {
       const pos = torchCandidates[i];
-      const light = new THREE.PointLight('#FF9E44', 2.4, 4.5, 2);
-      light.position.set(pos.x, 0.95, pos.z + 0.38);
+      const lightX = pos.x + pos.nx * 0.45;
+      const lightZ = pos.z + pos.nz * 0.45;
+      const light = new THREE.PointLight('#FFAA4C', 3.4, 6.8, 1.5);
+      light.position.set(lightX, 1.05, lightZ);
       this.torchGroup.add(light);
 
       const tMat = new THREE.MeshBasicMaterial({
@@ -540,15 +607,15 @@ export class HD2DScene {
         transparent: true,
         alphaTest: 0.5,
       });
-      const tMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.46, 0.68), tMat);
-      tMesh.position.set(pos.x, 0.85, pos.z + 0.52);
+      const tMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.48, 0.72), tMat);
+      tMesh.position.set(pos.x + pos.nx * 0.56, 0.88, pos.z + pos.nz * 0.56);
       this.torchGroup.add(tMesh);
 
       this.torches.push({
         light,
         mesh: tMesh,
-        baseX: pos.x,
-        baseZ: pos.z + 0.38,
+        baseX: lightX,
+        baseZ: lightZ,
         phase: pos.x * 1.7 + pos.z * 2.3,
       });
       torchCount++;
@@ -665,12 +732,46 @@ export class HD2DScene {
     this.pathGroup.add(line);
   }
 
+  private addPreviewCell(x: number, z: number, valid: boolean, isPending: boolean): void {
+    const fillColor = valid ? '#22C55E' : '#EF4444';
+    const edgeColor = valid ? '#86EFAC' : '#FCA5A5';
+
+    const mat = new THREE.MeshBasicMaterial({
+      color: fillColor,
+      transparent: true,
+      opacity: isPending ? 0.48 : 0.4,
+      side: THREE.DoubleSide,
+    });
+    const quad = new THREE.Mesh(new THREE.PlaneGeometry(0.92, 0.92), mat);
+    quad.rotation.x = -Math.PI / 2;
+    quad.position.set(x, 0.06, z);
+    this.previewGroup.add(quad);
+
+    const hw = 0.47;
+    const borderGeo = new THREE.BufferGeometry().setFromPoints([
+      new THREE.Vector3(x - hw, 0.09, z - hw),
+      new THREE.Vector3(x + hw, 0.09, z - hw),
+      new THREE.Vector3(x + hw, 0.09, z + hw),
+      new THREE.Vector3(x - hw, 0.09, z + hw),
+    ]);
+    const borderMat = new THREE.LineBasicMaterial({
+      color: edgeColor,
+      depthTest: false,
+      transparent: true,
+      opacity: 0.95,
+    });
+    const border = new THREE.LineLoop(borderGeo, borderMat);
+    border.renderOrder = 12;
+    this.previewGroup.add(border);
+  }
+
   private syncPreview(): void {
     const state = useGameStore.getState();
     const pending = state.mobilePending;
     const tile = pending ? { x: pending.x, z: pending.z } : this.hoverTile;
     const sel = pending ? pending.selection : state.selection;
     const rot = pending ? pending.rotation : state.rotation;
+    const isPending = Boolean(pending);
 
     const show =
       (state.phase === 'BUILD_PHASE' ||
@@ -679,7 +780,7 @@ export class HD2DScene {
       sel !== null;
 
     const sig = show
-      ? `${state.phase}:${tile!.x},${tile!.z}:${sel!.category}:${sel!.id}:${rot}:${state.moveSelection?.uid ?? ''}:${state.traps.length}:${state.monsters.length}:${state.chests.length}:${state.bfsPath.length}`
+      ? `${state.phase}:${tile!.x},${tile!.z}:${sel!.category}:${sel!.id}:${rot}:${isPending}:${state.moveSelection?.uid ?? ''}:${state.traps.length}:${state.monsters.length}:${state.chests.length}:${state.bfsPath.length}`
       : 'none';
     if (sig === this.lastPreviewSignature) return;
     this.lastPreviewSignature = sig;
@@ -691,19 +792,9 @@ export class HD2DScene {
       const bp = ROOM_MAP[sel.id];
       if (!bp) return;
       const valid = canPlaceRoom(state.grid, bp, tile.x, tile.z, rot);
-      const color = valid ? '#4ADE80' : '#F87171';
       const cells = getRoomWorldCells(bp, tile.x, tile.z, rot);
-      const mat = new THREE.MeshBasicMaterial({
-        color,
-        transparent: true,
-        opacity: 0.45,
-        side: THREE.DoubleSide,
-      });
       for (const c of cells) {
-        const quad = new THREE.Mesh(new THREE.PlaneGeometry(0.92, 0.92), mat);
-        quad.rotation.x = -Math.PI / 2;
-        quad.position.set(c.x, 0.06, c.z);
-        this.previewGroup.add(quad);
+        this.addPreviewCell(c.x, c.z, valid, isPending);
       }
       return;
     }
@@ -737,27 +828,17 @@ export class HD2DScene {
       valid = state.grid[tile.z]?.[tile.x] !== 'VOID';
     }
 
-    const color = valid ? '#4ADE80' : '#F87171';
-    const mat = new THREE.MeshBasicMaterial({
-      color,
-      transparent: true,
-      opacity: 0.5,
-      side: THREE.DoubleSide,
-    });
-    const quad = new THREE.Mesh(new THREE.PlaneGeometry(0.92, 0.92), mat);
-    quad.rotation.x = -Math.PI / 2;
-    quad.position.set(tile.x, 0.06, tile.z);
-    this.previewGroup.add(quad);
+    this.addPreviewCell(tile.x, tile.z, valid, isPending);
 
     if (sel.category === 'trap' && TRAP_MAP[sel.id]?.directional) {
       const vec = DIR_VECTORS[dir];
       const arrowMat = new THREE.MeshBasicMaterial({
         color: '#FFF3B0',
         transparent: true,
-        opacity: 0.85,
+        opacity: 0.92,
       });
-      const arrow = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.06, 0.55), arrowMat);
-      arrow.position.set(tile.x + vec.x * 0.45, 0.12, tile.z + vec.z * 0.45);
+      const arrow = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.08, 0.58), arrowMat);
+      arrow.position.set(tile.x + vec.x * 0.45, 0.14, tile.z + vec.z * 0.45);
       arrow.rotation.y = Math.atan2(vec.x, vec.z);
       this.previewGroup.add(arrow);
     }
@@ -809,9 +890,10 @@ export class HD2DScene {
 
     const latest = useGameStore.getState();
 
-    // Update ambient light for Darkness skill
-    const darkFactor = latest.darknessTimer > 0 ? 0.25 : 0.55;
-    this.ambientLight.intensity = darkFactor;
+    // Update ambient & hemisphere light for Darkness skill
+    const isDark = latest.darknessTimer > 0;
+    this.ambientLight.intensity = isDark ? 0.28 : 0.72;
+    this.hemiLight.intensity = isDark ? 0.22 : 0.68;
 
     // Animate torches & Demon Core bobbing
     const torchFrameIdx = Math.floor(this.elapsed * 7) % 3;
@@ -820,8 +902,10 @@ export class HD2DScene {
     const torchTex = spriteAtlas.getTexture('obj_torch_wall', torchVar);
 
     for (const tr of this.torches) {
-      const flicker = Math.sin(this.elapsed * 9.5 + tr.phase) * 0.28 + Math.sin(this.elapsed * 17 + tr.phase) * 0.14;
-      tr.light.intensity = (latest.darknessTimer > 0 ? 1.1 : 2.35) + flicker;
+      const flicker =
+        Math.sin(this.elapsed * 9.5 + tr.phase) * 0.35 +
+        Math.sin(this.elapsed * 17 + tr.phase) * 0.16;
+      tr.light.intensity = (isDark ? 1.4 : 3.4) + flicker;
       tr.light.position.x = tr.baseX + Math.sin(this.elapsed * 8 + tr.phase) * 0.04;
       const mat = tr.mesh.material as THREE.MeshBasicMaterial;
       if (mat.map !== torchTex) {

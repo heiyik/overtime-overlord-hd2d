@@ -3,7 +3,6 @@ import { BuildDock } from './components/BuildDock';
 import { CodexAndSettingsModal } from './components/CodexAndSettingsModal';
 import { EndRunModal } from './components/EndRunModal';
 import { MainMenu } from './components/MainMenu';
-import { MobileConfirmBar } from './components/MobileConfirmBar';
 import { RewardModal } from './components/RewardModal';
 import { TopHud } from './components/TopHud';
 import { UnlockToast } from './components/UnlockToast';
@@ -56,9 +55,6 @@ export const App: React.FC = () => {
 
       {/* World-projected HP bars, speech bubbles, floating damage */}
       <WorldOverlays overlay={overlay} />
-
-      {/* Mobile anti-fat-finger confirm bar */}
-      <MobileConfirmBar anchor={overlay.mobileAnchor} />
 
       {/* Main Menu vs Active Game HUD */}
       {phase === 'MAIN_MENU' ? (

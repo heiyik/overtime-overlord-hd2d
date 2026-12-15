@@ -19,24 +19,24 @@ export interface SpriteFrames {
 
 function makeFloorStone(): SpriteFrames {
   const { canvas, ctx } = createPixelCanvas(32, 32);
-  px(ctx, 0, 0, '#3D3B54', 32, 32);
-  // Subtle brick seam grid
-  px(ctx, 0, 0, '#2B293D', 32, 1);
-  px(ctx, 0, 16, '#2B293D', 32, 1);
-  px(ctx, 15, 0, '#2B293D', 1, 16);
-  px(ctx, 31, 16, '#2B293D', 1, 16);
-  px(ctx, 7, 16, '#2B293D', 1, 16);
-  // Stone highlights & cracks
-  px(ctx, 2, 2, '#4A4766', 11, 2);
-  px(ctx, 18, 3, '#474463', 10, 2);
-  px(ctx, 9, 18, '#4A4766', 12, 2);
-  px(ctx, 21, 9, '#312F46', 4, 1);
-  px(ctx, 4, 24, '#312F46', 5, 1);
-  // Corner moss (#4E7A5B)
-  px(ctx, 1, 1, '#4E7A5B', 3, 2);
-  px(ctx, 2, 3, '#3D6348', 2, 1);
-  px(ctx, 27, 28, '#4E7A5B', 3, 3);
-  px(ctx, 26, 29, '#649973', 1, 1);
+  px(ctx, 0, 0, '#4D4A6B', 32, 32);
+  // Crisp mortar seams
+  px(ctx, 0, 0, '#232036', 32, 1);
+  px(ctx, 0, 16, '#232036', 32, 1);
+  px(ctx, 15, 0, '#232036', 1, 16);
+  px(ctx, 31, 16, '#232036', 1, 16);
+  px(ctx, 7, 16, '#232036', 1, 16);
+  // Brighter top bevels & stone texture
+  px(ctx, 1, 1, '#66628A', 13, 2);
+  px(ctx, 17, 1, '#615D85', 13, 2);
+  px(ctx, 8, 17, '#66628A', 14, 2);
+  px(ctx, 21, 9, '#393652', 4, 1);
+  px(ctx, 4, 24, '#393652', 5, 1);
+  // Corner moss (#58916A)
+  px(ctx, 1, 1, '#58916A', 3, 2);
+  px(ctx, 2, 3, '#427352', 2, 1);
+  px(ctx, 27, 28, '#58916A', 3, 3);
+  px(ctx, 26, 29, '#76B88B', 1, 1);
   return { idle0: canvas };
 }
 
@@ -90,24 +90,24 @@ function makeFloorEntrance(): SpriteFrames {
 
 function makeWallBrick(): SpriteFrames {
   const { canvas, ctx } = createPixelCanvas(32, 48);
-  // Top lighter bevel (#565375)
-  px(ctx, 0, 0, '#565375', 32, 16);
-  px(ctx, 0, 0, '#6C6891', 32, 3);
-  px(ctx, 0, 14, '#35334A', 32, 2);
+  // Top bright masonry cap (#7873A0) so wall top reads distinctly from floor
+  px(ctx, 0, 0, '#7873A0', 32, 16);
+  px(ctx, 0, 0, '#938EC0', 32, 3);
+  px(ctx, 0, 14, '#3A3654', 32, 2);
   // Front wall brick facade (y 16..48)
-  px(ctx, 0, 16, '#393650', 32, 32);
+  px(ctx, 0, 16, '#423E5E', 32, 32);
   for (let row = 0; row < 4; row++) {
     const y = 16 + row * 8;
-    px(ctx, 0, y + 7, '#221F33', 32, 1);
+    px(ctx, 0, y + 7, '#252238', 32, 1);
     const offset = row % 2 === 0 ? 0 : 8;
     for (let x = offset; x < 32; x += 16) {
-      px(ctx, x, y, '#221F33', 1, 8);
-      px(ctx, x + 2, y + 1, '#474363', 12, 2);
+      px(ctx, x, y, '#252238', 1, 8);
+      px(ctx, x + 2, y + 1, '#58537A', 12, 2);
     }
   }
   // Iron sconce bracket detail
   px(ctx, 14, 24, '#1F1B2C', 4, 7);
-  px(ctx, 13, 25, '#59536B', 6, 2);
+  px(ctx, 13, 25, '#6F6887', 6, 2);
   return { idle0: canvas };
 }
 
