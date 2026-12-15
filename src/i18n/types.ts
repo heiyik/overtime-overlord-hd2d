@@ -1,0 +1,242 @@
+import {
+  AdventurerClassId,
+  ChestId,
+  MonsterId,
+  OverlordSkillId,
+  TraitId,
+  TrapId,
+} from '../data/types';
+
+export interface Translations {
+  meta: {
+    pageTitle: string;
+    gameTitle: string;
+    gameSubtitle: string;
+    tagline: string;
+  };
+  common: {
+    gold: string;
+    hp: string;
+    day: string;
+    cost: string;
+    cooldown: string;
+    dmg: string;
+    atk: string;
+    confirm: string;
+    cancel: string;
+    rotate: string;
+    close: string;
+    save: string;
+    reset: string;
+    locked: string;
+    unlocked: string;
+    free: string;
+    sec: string;
+    yes: string;
+    no: string;
+  };
+  menu: {
+    startNewRun: string;
+    codexAndAssets: string;
+    saveSettings: string;
+    controlsTitle: string;
+    controlsPc: string;
+    controlsMobile: string;
+    bestDayLabel: string;
+    totalRunsLabel: string;
+    victoriesLabel: string;
+  };
+  hud: {
+    buildPhase: string;
+    invasionPhase: string;
+    rewardPhase: string;
+    coreHp: string;
+    manaGold: string;
+    waveRemaining: string;
+    pause: string;
+    speed1x: string;
+    speed2x: string;
+    startInvasion: string;
+    pathBlockedTooltip: string;
+    pathBlockedToast: string;
+    codexBtn: string;
+    fullscreenBtn: string;
+    tiltShiftOn: string;
+    tiltShiftOff: string;
+    soundOn: string;
+    soundOff: string;
+    bgmOn: string;
+    bgmOff: string;
+    langToggle: string;
+    overlordSkills: string;
+    selectTileForSeal: string;
+  };
+  dock: {
+    tabRooms: string;
+    tabTraps: string;
+    tabMonsters: string;
+    tabChests: string;
+    toolMove: string;
+    toolSell: string;
+    rotateHint: string;
+    refund80: string;
+    moveHint: string;
+    sellHint: string;
+    selectedUnitMove: string;
+    activeRelics: string;
+  };
+  errors: {
+    notEnoughGold: string;
+    invalidRoomPos: string;
+    invalidEntityPos: string;
+    needWallAdjacent: string;
+    cellOccupied: string;
+    coreOrEntranceProtected: string;
+    cannotSellDuringInvasion: string;
+    skillOnCooldown: string;
+  };
+  skills: Record<
+    OverlordSkillId,
+    {
+      name: string;
+      desc: string;
+    }
+  >;
+  rooms: Record<
+    string,
+    {
+      name: string;
+      desc: string;
+    }
+  >;
+  traps: Record<
+    TrapId,
+    {
+      name: string;
+      desc: string;
+      placementLabel: string;
+    }
+  >;
+  monsters: Record<
+    MonsterId,
+    {
+      name: string;
+      role: string;
+      desc: string;
+    }
+  >;
+  chests: Record<
+    ChestId,
+    {
+      name: string;
+      desc: string;
+      lureLabel: string;
+    }
+  >;
+  adventurers: Record<
+    AdventurerClassId,
+    {
+      name: string;
+      desc: string;
+    }
+  >;
+  bossNames: {
+    royal_captain: string;
+    inquisitor: string;
+  };
+  traits: Record<
+    TraitId,
+    {
+      name: string;
+      desc: string;
+      bubbles: string[];
+    }
+  >;
+  heroQuotes: {
+    leonStatue: string;
+    leonEnter: string;
+    sylvieChest: string;
+    sylvieTrapped: string;
+    barnabyDrink: string;
+    durinTrailing: string;
+    overlordPanic: string;
+  };
+  combos: {
+    ignite: string;
+    pinball: string;
+    ambush: string;
+    resist: string;
+    dodge: string;
+    blocked: string;
+    disarmed: string;
+    frenzied: string;
+  };
+  relics: Record<
+    string,
+    {
+      name: string;
+      desc: string;
+    }
+  >;
+  unlocks: Record<
+    string,
+    {
+      title: string;
+      condition: string;
+    }
+  >;
+  reward: {
+    waveCleared: string;
+    killBounty: string;
+    monsterBonus: string;
+    chestDividend: string;
+    cursedVaultBonus: string;
+    totalEarned: string;
+    chooseOne: string;
+    reroll: string;
+    rerollCost: string;
+    rareGuaranteed: string;
+    typeRoom: string;
+    typeTrap: string;
+    typeMonster: string;
+    typeChest: string;
+    typeRelic: string;
+    alreadyOwnedGold: string;
+  };
+  endRun: {
+    victoryTitle: string;
+    victorySubtitle: string;
+    defeatTitle: string;
+    defeatSubtitle: string;
+    daysSurvived: string;
+    totalKills: string;
+    goldRemaining: string;
+    playAgain: string;
+    backToMenu: string;
+  };
+  codex: {
+    title: string;
+    tabAtlas: string;
+    tabUnlocks: string;
+    tabSave: string;
+    atlasDesc: string;
+    sfxSection: string;
+    spritesSection: string;
+    playSfx: string;
+    combosSection: string;
+    unlocksSection: string;
+    exportBase64: string;
+    copySuccess: string;
+    downloadJson: string;
+    importPlaceholder: string;
+    importBtn: string;
+    uploadJson: string;
+    importSuccess: string;
+    importError: string;
+    resetSave: string;
+    resetConfirm: string;
+    graphicsAudio: string;
+    unlockToastTitle: string;
+  };
+  sfxNames: Record<string, string>;
+}
